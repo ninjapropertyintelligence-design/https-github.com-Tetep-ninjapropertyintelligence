@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { apiRequest } from "@/components/settings/api-request";
 import { TagPicker, type PickerTagType } from "@/components/tags/TagPicker";
+import { parseTemplateFile } from "@/lib/template-file";
 
 /** Mirrors `templateDefinitionSchema` in template-service; the server re-validates everything. */
 export interface BuilderQuestion {
@@ -191,6 +192,17 @@ export function TemplateBuilder({
 
   const setSection = (i: number, s: BuilderSection) => setDef({ ...def, sections: replaceAt(def.sections, i, s) });
 
+  /** Replaces the draft with a definition from a JSON file. Nothing is saved until Create. */
+  async function loadFile(file: File) {
+    setError(null);
+    const result = parseTemplateFile(await file.text());
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setDef(result.definition);
+  }
+
   async function save() {
     setBusy(true);
     setError(null);
@@ -224,6 +236,23 @@ export function TemplateBuilder({
           {usedBy} assessment{usedBy === 1 ? " has" : "s have"} used this template, so saving creates a new version and retires this
           one. Those assessments keep the questions they were answered against.
         </p>
+      ) : null}
+
+      {!templateId ? (
+        <label className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <span>Start from a template file (.json):</span>
+          <input
+            type="file"
+            accept="application/json,.json"
+            aria-label="Template file"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void loadFile(file);
+            }}
+            className="text-xs"
+          />
+        </label>
       ) : null}
 
       <div className="grid gap-3 md:grid-cols-2">
