@@ -31,6 +31,8 @@ export type ObservabilityEvent =
   | "geocoding.request"
   | "mapbox.api_call"
   | "ai.tool_call"
+  /** One checklist PDF read into a template draft. Never carries the document's content. */
+  | "checklist_pdf.read"
   | "ai.provider_call"
   | "ai.photo_analysis_job"
   | "document.index_job"

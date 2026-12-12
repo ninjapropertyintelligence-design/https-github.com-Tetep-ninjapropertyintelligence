@@ -36,9 +36,10 @@ export class OpenAIProvider implements AIProvider {
     return true;
   }
 
-  async generateResponse(params: { system: string; prompt: string }): Promise<string> {
+  async generateResponse(params: { system: string; prompt: string; maxTokens?: number }): Promise<string> {
     const completion = await this.client.chat.completions.create({
       model: MODEL,
+      ...(params.maxTokens ? { max_completion_tokens: params.maxTokens } : {}),
       messages: [
         { role: "system", content: params.system },
         { role: "user", content: params.prompt },
