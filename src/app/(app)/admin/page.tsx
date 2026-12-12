@@ -6,6 +6,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { StatTile } from "@/components/ui/StatTile";
 import { IntegrationsPanel, IntegrationsOverview } from "@/components/admin/IntegrationsPanel";
 import { ImpersonationLauncher } from "@/components/admin/ImpersonationLauncher";
+import { AdminGuide } from "@/components/admin/AdminGuide";
 import { formatRelativeTime } from "@/lib/format";
 
 /**
@@ -39,12 +40,14 @@ export default async function AdminPage() {
         <p className="text-sm text-muted">Is the system healthy and are customers operating normally?</p>
       </div>
 
+      <AdminGuide />
+
       <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
-        <StatTile label="Organizations" value={orgCount} />
-        <StatTile label="Active Users" value={userCount} />
-        <StatTile label="Properties" value={propertyCount} />
-        <StatTile label="Failed Captures" value={activeUploadFailures} tone={activeUploadFailures > 0 ? "critical" : "default"} />
-        <StatTile label="Failed Processing Jobs" value={failedProcessingJobs} tone={failedProcessingJobs > 0 ? "critical" : "default"} />
+        <StatTile label="Organizations" value={orgCount} sublabel="Customers on the platform" />
+        <StatTile label="Active Users" value={userCount} sublabel="Accounts not deactivated" />
+        <StatTile label="Properties" value={propertyCount} sublabel="Across all customers" />
+        <StatTile label="Failed Captures" value={activeUploadFailures} sublabel="Retry under Integrations below" tone={activeUploadFailures > 0 ? "critical" : "default"} />
+        <StatTile label="Failed Processing Jobs" value={failedProcessingJobs} sublabel="Drone processing errors" tone={failedProcessingJobs > 0 ? "critical" : "default"} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -55,7 +58,7 @@ export default async function AdminPage() {
         />
 
         <Card>
-          <CardHeader title="Organizations" />
+          <CardHeader title="Organizations" subtitle="Every customer, their plan and size. Read-only." />
           <CardBody className="p-0">
             <table className="w-full text-sm">
               <thead className="border-b border-border text-left text-xs uppercase tracking-wide text-muted">
@@ -101,7 +104,8 @@ export default async function AdminPage() {
       </div>
 
       <div>
-        <h2 className="mb-2 text-sm font-semibold text-foreground">Integrations</h2>
+        <h2 className="text-sm font-semibold text-foreground">Integrations</h2>
+        <p className="mb-2 text-xs text-muted">Provider status and anything that failed. Use Retry or Reindex to re-run a failed item.</p>
         <IntegrationsPanel data={integrations as unknown as IntegrationsOverview} />
       </div>
     </div>
