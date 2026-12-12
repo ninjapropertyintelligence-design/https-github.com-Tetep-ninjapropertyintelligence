@@ -517,7 +517,7 @@ export const assessmentDetailInclude = {
     include: {
       evidence: {
         where: { type: { in: [...PHOTO_EVIDENCE_TYPES, "VIDEO"] } },
-        select: { id: true, type: true, mimeType: true, createdAt: true },
+        select: { id: true, type: true, mimeType: true, createdAt: true, metadata: true },
         orderBy: { createdAt: "asc" },
       },
     },

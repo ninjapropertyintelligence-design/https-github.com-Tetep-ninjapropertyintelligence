@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { apiRequest } from "@/components/settings/api-request";
 import { TagPicker, type PickerTagType } from "@/components/tags/TagPicker";
+import { PlanPicker, PlanSheetCanvas, PlanSheetUploader, SheetTabs, TONE_LABEL, type PlanSheetSummary, type SheetPin } from "@/components/assessment/PlanSheet";
+import { isRatingQuestion, ratingTone, type PlanPin, type RatingTone } from "@/lib/plan-pins";
 
 interface Question {
   id: string;
@@ -40,6 +42,7 @@ interface TaskResponse {
 interface AnswerFile {
   id: string;
   type: string;
+  planPin?: PlanPin | null;
 }
 interface Answer {
   id: string;
@@ -74,8 +77,14 @@ export function AssessmentRunner({
   canReopen,
   canRelease,
   tagTypes = [],
+  planSheets = [],
+  canManageSheets = false,
 }: {
   tagTypes?: PickerTagType[];
+  /** The property's plan sheets, for pinning photos to where they were taken. */
+  planSheets?: PlanSheetSummary[];
+  /** May add plan sheets to the property. */
+  canManageSheets?: boolean;
   assessmentId: string;
   propertyId: string;
   sections: Section[];
@@ -111,6 +120,75 @@ export function AssessmentRunner({
 
   const responsesOf = (taskId: string) => taskResponses.filter((r) => r.taskId === taskId);
 
+  // ---- Plan pins -----------------------------------------------------------
+  const allTasks = sections.flatMap((s) => s.tasks.map((t) => ({ task: t, section: s })));
+  const taskById = new Map(allTasks.map(({ task }) => [task.id, task]));
+  const responseById = new Map(taskResponses.map((r) => [r.id, r]));
+  /** Every pinned photo of this assessment, with its item and rating. */
+  const pinned = initialAnswers.flatMap((a) =>
+    a.files.flatMap((f) => {
+      const pin = f.planPin;
+      if (!pin || !("sheetId" in pin) || !a.taskResponseId) return [];
+      const response = responseById.get(a.taskResponseId);
+      const task = response ? taskById.get(response.taskId) : undefined;
+      if (!response || !task) return [];
+      return [{ evidenceId: f.id, sheetId: pin.sheetId, x: pin.x, y: pin.y, task, response, tone: toneOf(task, response.id) }];
+    }),
+  );
+  function toneOf(task: Task, responseId: string): RatingTone {
+    const rating = task.questions.find((q) => isRatingQuestion(q));
+    return rating ? ratingTone(answers.get(answerKey(rating.id, responseId))?.selectValues) : "none";
+  }
+  /** Where this item's last photo was pinned: the picker's dashed ring. */
+  function lastPinOf(taskResponseId: string | null) {
+    const mine = pinned.filter((p) => p.response.id === taskResponseId);
+    const last = mine[mine.length - 1];
+    return last ? { sheetId: last.sheetId, x: last.x, y: last.y } : null;
+  }
+  /** The repeatable task new spot findings are added under, when the template has one. */
+  const spotTask =
+    allTasks.find(({ task, section }) => task.isRepeatable && /spot/i.test(`${section.name} ${task.name}`))?.task ?? null;
+
+  const [picker, setPicker] = useState<{ evidenceIds: string[]; taskResponseId: string | null } | null>(null);
+  const [pendingSpot, setPendingSpot] = useState<{ sheetId: string; x: number; y: number; taskResponseId: string } | null>(null);
+  const [planSheetId, setPlanSheetId] = useState(planSheets[0]?.id ?? "");
+  const [openPin, setOpenPin] = useState<string | null>(null);
+
+  async function savePins(evidenceIds: string[], pin: PlanPin | null) {
+    setError(null);
+    for (const id of evidenceIds) {
+      const result = await apiRequest(`/api/v1/evidence/${id}/plan-pin`, { method: "PUT", body: JSON.stringify({ pin }) });
+      if (!result.ok) {
+        setError(result.error);
+        return false;
+      }
+    }
+    router.refresh();
+    return true;
+  }
+
+  function goToResponse(taskId: string, responseId: string) {
+    setSelected((prev) => ({ ...prev, [taskId]: responseId }));
+    setFilter("all");
+    requestAnimationFrame(() => document.getElementById(`task-${taskId}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
+  async function startSpotFinding(sheetId: string, x: number, y: number) {
+    if (!spotTask || readOnly) return;
+    const sheet = planSheets.find((s) => s.id === sheetId);
+    if (!window.confirm(`Add a spot finding here on ${sheet?.name ?? "this sheet"}?`)) return;
+    const data = await run(`task:${spotTask.id}`, () =>
+      apiRequest(`/api/v1/assessments/${assessmentId}/task-responses`, {
+        method: "POST",
+        body: JSON.stringify({ taskId: spotTask.id, label: `Spot on ${sheet?.name ?? "plan"}`, clientId: crypto.randomUUID() }),
+      }),
+    );
+    if (!data?.id) return;
+    const responseId = String(data.id);
+    setPendingSpot({ sheetId, x, y, taskResponseId: responseId });
+    goToResponse(spotTask.id, responseId);
+  }
+
   async function run(label: string, action: () => Promise<{ ok: true; data?: Record<string, unknown> } | { ok: false; error: string }>) {
     setBusy(label);
     setError(null);
@@ -143,6 +221,7 @@ export function AssessmentRunner({
       });
       if (!saved.ok) throw new Error(saved.error);
       const answerId = String(saved.data?.id);
+      const uploaded: string[] = [];
       for (const file of files) {
         const contentType = file.type || "application/octet-stream";
         const signed = await apiRequest("/api/v1/evidence/upload-url", {
@@ -167,6 +246,16 @@ export function AssessmentRunner({
           }),
         });
         if (!registered.ok) throw new Error(registered.error);
+        if (registered.data?.id) uploaded.push(String(registered.data.id));
+      }
+      if (uploaded.length > 0 && question.type !== "VIDEO") {
+        if (pendingSpot && pendingSpot.taskResponseId === taskResponseId) {
+          // The spot was tapped on the plan before the photo was taken.
+          await savePins(uploaded, { sheetId: pendingSpot.sheetId, x: pendingSpot.x, y: pendingSpot.y });
+          setPendingSpot(null);
+        } else if (planSheets.length > 0) {
+          setPicker({ evidenceIds: uploaded, taskResponseId });
+        }
       }
       router.refresh();
     } catch (err) {
@@ -236,6 +325,11 @@ export function AssessmentRunner({
               files={current?.files ?? []}
               disabled={readOnly || busy !== null}
               onFiles={(files) => uploadFiles(question, taskResponseId, files)}
+              onPin={
+                planSheets.length > 0 && !readOnly && question.type !== "VIDEO"
+                  ? (fileId) => setPicker({ evidenceIds: [fileId], taskResponseId })
+                  : undefined
+              }
             />
           ) : (
             <QuestionInput
@@ -255,7 +349,7 @@ export function AssessmentRunner({
     const responses = responsesOf(task.id);
     const active = responses.find((r) => r.id === selected[task.id]) ?? responses[0] ?? null;
     return (
-      <div key={task.id} className="border-t border-border first:border-t-0">
+      <div key={task.id} id={`task-${task.id}`} className="scroll-mt-4 border-t border-border first:border-t-0">
         <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-50 px-5 py-2.5">
           <div>
             <p className="text-sm font-medium text-foreground">
@@ -308,6 +402,15 @@ export function AssessmentRunner({
           </div>
         ) : null}
 
+        {pendingSpot && active && pendingSpot.taskResponseId === active.id ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-brand/5 px-5 py-2 text-xs text-foreground">
+            <span>Photos you add here are pinned to the spot you tapped on the plan.</span>
+            <button type="button" className="text-muted underline" onClick={() => setPendingSpot(null)}>
+              Pin them myself
+            </button>
+          </div>
+        ) : null}
+
         <div className="divide-y divide-border">{task.questions.map((q) => renderQuestion(q, active?.id ?? null))}</div>
 
         {!readOnly ? (
@@ -330,6 +433,63 @@ export function AssessmentRunner({
           </div>
         ) : null}
       </div>
+    );
+  }
+
+  function renderPlanPanel() {
+    const sheet = planSheets.find((s) => s.id === planSheetId) ?? planSheets[0] ?? null;
+    const onSheet = sheet ? pinned.filter((p) => p.sheetId === sheet.id) : [];
+    const pins: SheetPin[] = onSheet.map((p) => ({
+      id: p.evidenceId,
+      x: p.x,
+      y: p.y,
+      tone: p.tone,
+      label: p.response.label ? `${p.task.name} — ${p.response.label}` : p.task.name,
+    }));
+    const open = onSheet.find((p) => p.evidenceId === openPin) ?? null;
+    const counts = onSheet.reduce<Record<string, number>>((acc, p) => ({ ...acc, [p.tone]: (acc[p.tone] ?? 0) + 1 }), {});
+    return (
+      <details className="overflow-hidden rounded-xl border border-border bg-surface" open={planSheets.length > 0}>
+        <summary className="cursor-pointer border-b border-border px-5 py-3 text-sm font-semibold text-foreground">
+          Plan{sheet ? ` · ${pinned.length} pinned photo${pinned.length === 1 ? "" : "s"}` : ""}
+        </summary>
+        <div className="space-y-3 p-4">
+          {sheet ? (
+            <>
+              <SheetTabs sheets={planSheets} active={sheet.id} onChange={(id) => { setPlanSheetId(id); setOpenPin(null); }} />
+              <p className="text-xs text-muted">
+                {(["fix", "watch", "good"] as const).map((t) => `${TONE_LABEL[t]} ${counts[t] ?? 0}`).join(" · ")}
+                {spotTask && !readOnly ? " — tap an empty spot to add a spot finding there." : ""}
+              </p>
+              <PlanSheetCanvas
+                key={sheet.id}
+                sheet={sheet}
+                pins={pins}
+                onPinClick={setOpenPin}
+                onTap={spotTask && !readOnly ? (x, y) => startSpotFinding(sheet.id, x, y) : undefined}
+              />
+              {open ? (
+                <div className="flex items-center gap-3 rounded-lg border border-border p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- same-origin evidence bytes */}
+                  <img src={`/api/v1/evidence/${open.evidenceId}/content?size=small`} alt="" className="h-16 w-16 rounded-md object-cover" />
+                  <div className="min-w-0 flex-1 text-sm">
+                    <p className="truncate font-medium text-foreground">{open.task.name}</p>
+                    <p className="text-xs text-muted">
+                      {open.response.label || `#${open.response.instance}`} · {TONE_LABEL[open.tone]}
+                    </p>
+                  </div>
+                  <Button variant="secondary" onClick={() => goToResponse(open.task.id, open.response.id)}>
+                    Open item
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-sm text-muted">No plan sheets yet. Add an image of a drawing to pin photos to where they were taken.</p>
+          )}
+          {canManageSheets && !readOnly ? <PlanSheetUploader propertyId={propertyId} onAdded={() => router.refresh()} /> : null}
+        </div>
+      </details>
     );
   }
 
@@ -358,6 +518,18 @@ export function AssessmentRunner({
         <p role="alert" className="rounded-lg border border-[var(--band-critical)] px-3 py-2 text-sm text-[var(--band-critical)]">
           {error}
         </p>
+      ) : null}
+
+      {planSheets.length > 0 || canManageSheets ? renderPlanPanel() : null}
+
+      {picker ? (
+        <PlanPicker
+          sheets={planSheets}
+          count={picker.evidenceIds.length}
+          ghost={lastPinOf(picker.taskResponseId)}
+          onSave={(pin) => savePins(picker.evidenceIds, pin)}
+          onClose={() => setPicker(null)}
+        />
       ) : null}
 
       {sections.map((section) => {
@@ -421,11 +593,14 @@ function FileInput({
   files,
   disabled,
   onFiles,
+  onPin,
 }: {
   question: Question;
   files: AnswerFile[];
   disabled: boolean;
   onFiles: (files: File[]) => void;
+  /** Opens the plan picker for one photo, when the property has plan sheets. */
+  onPin?: (fileId: string) => void;
 }) {
   const accept = question.type === "VIDEO" ? "video/*" : "image/*";
   return (
@@ -438,13 +613,19 @@ function FileInput({
                 Video
               </a>
             ) : (
-              // eslint-disable-next-line @next/next/no-img-element -- same-origin evidence bytes, not a static asset
-              <img
-                key={f.id}
-                src={`/api/v1/evidence/${f.id}/content?size=small`}
-                alt={`${question.prompt} photo`}
-                className="h-20 w-20 rounded-lg border border-border object-cover"
-              />
+              <div key={f.id} className="flex flex-col items-center gap-0.5">
+                {/* eslint-disable-next-line @next/next/no-img-element -- same-origin evidence bytes, not a static asset */}
+                <img
+                  src={`/api/v1/evidence/${f.id}/content?size=small`}
+                  alt={`${question.prompt} photo`}
+                  className="h-20 w-20 rounded-lg border border-border object-cover"
+                />
+                {onPin ? (
+                  <button type="button" onClick={() => onPin(f.id)} className="text-[11px] text-brand underline">
+                    {f.planPin && "sheetId" in f.planPin ? "On plan ✓" : f.planPin ? "Not on plan" : "Pin on plan"}
+                  </button>
+                ) : null}
+              </div>
             ),
           )}
         </div>
