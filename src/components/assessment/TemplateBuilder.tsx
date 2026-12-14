@@ -188,6 +188,8 @@ export function TemplateBuilder({
   const [def, setDef] = useState<BuilderDefinition>(initial ?? { name: "", description: "", sections: [newSection()] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [pdfNotes, setPdfNotes] = useState<string[] | null>(null);
   const inUse = !!templateId && usedBy > 0;
 
   const setSection = (i: number, s: BuilderSection) => setDef({ ...def, sections: replaceAt(def.sections, i, s) });
@@ -201,6 +203,36 @@ export function TemplateBuilder({
       return;
     }
     setDef(result.definition);
+  }
+
+  /** Reads a checklist PDF into a draft. Nothing is saved until Create. */
+  async function loadPdf(file: File) {
+    setError(null);
+    setPdfNotes(null);
+    setReading(true);
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      if (def.name.trim()) form.set("name", def.name.trim());
+      const res = await fetch("/api/v1/assessments/templates/from-pdf", { method: "POST", body: form });
+      const payload = (await res.json().catch(() => null)) as {
+        data?: { definition: BuilderDefinition; warnings: string[]; pages: number; items: number };
+        error?: unknown;
+      } | null;
+      if (!res.ok || !payload?.data) {
+        setError(typeof payload?.error === "string" ? payload.error : `Could not read the PDF (${res.status})`);
+        return;
+      }
+      setDef(payload.data.definition);
+      setPdfNotes([
+        `Read ${payload.data.items} items from ${payload.data.pages} page${payload.data.pages === 1 ? "" : "s"}. Check every section and item against the PDF before you create the template.`,
+        ...payload.data.warnings,
+      ]);
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setReading(false);
+    }
   }
 
   async function save() {
@@ -253,6 +285,38 @@ export function TemplateBuilder({
             className="text-xs"
           />
         </label>
+      ) : null}
+
+      {!templateId ? (
+        <div className="space-y-2">
+          <label className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <span>Or build it from a checklist PDF:</span>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              aria-label="Checklist PDF"
+              disabled={reading}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void loadPdf(file);
+              }}
+              className="text-xs"
+            />
+            {reading ? <span>Reading the PDF...</span> : null}
+          </label>
+          <p className="text-xs text-muted">
+            The PDF&apos;s text is read by the platform&apos;s AI provider. Every item gets a Good / Watch / Fix / N/A rating, notes and
+            photos; equipment items also get make, model and serial number. Nothing is saved until you press Create.
+          </p>
+          {pdfNotes ? (
+            <ul className="space-y-1 rounded-lg border border-[var(--band-needs-attention)] px-3 py-2 text-sm text-foreground">
+              {pdfNotes.map((n, i) => (
+                <li key={i}>{n}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="grid gap-3 md:grid-cols-2">

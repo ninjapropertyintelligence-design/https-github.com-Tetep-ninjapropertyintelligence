@@ -119,8 +119,9 @@ export class GeminiProvider implements AIProvider {
       .trim();
   }
 
-  async generateResponse(params: { system: string; prompt: string }): Promise<string> {
+  async generateResponse(params: { system: string; prompt: string; maxTokens?: number }): Promise<string> {
     const json = await this.call({
+      ...(params.maxTokens ? { generationConfig: { maxOutputTokens: params.maxTokens } } : {}),
       systemInstruction: { parts: [{ text: params.system }] },
       contents: [{ role: "user", parts: [{ text: params.prompt }] }],
     });
