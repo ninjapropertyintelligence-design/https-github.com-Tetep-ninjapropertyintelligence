@@ -15,13 +15,15 @@ const TABS = [
   { key: "projects", label: "Projects" },
   { key: "history", label: "History" },
   { key: "reports", label: "Reports" },
+  // Owner-level information: the tab only exists for roles that may see it.
+  { key: "insurance", label: "Insurance", restricted: true },
   { key: "ai", label: "AI" },
 ] as const;
 
-export function PropertyTabs({ propertyId, active }: { propertyId: string; active: string }) {
+export function PropertyTabs({ propertyId, active, showInsurance = false }: { propertyId: string; active: string; showInsurance?: boolean }) {
   return (
     <div className="flex gap-1 overflow-x-auto border-b border-border">
-      {TABS.map((tab) => (
+      {TABS.filter((tab) => !("restricted" in tab) || showInsurance).map((tab) => (
         <Link
           key={tab.key}
           href={`/properties/${propertyId}?tab=${tab.key}`}

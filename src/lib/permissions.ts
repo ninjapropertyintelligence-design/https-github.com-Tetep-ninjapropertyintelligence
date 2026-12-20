@@ -35,6 +35,11 @@ export const PERMISSIONS = [
   // Wider than capture review on purpose: the managers who look after a
   // building are the ones who know whether the leak is actually fixed.
   "canVerifyRepairs",
+  // Who insures a property and when it renews. Narrow on purpose: policy and
+  // broker details are commercially sensitive, so they stay with the
+  // organization's Owner and Portfolio Admins and are never shown to the
+  // regional, facilities, inspection or vendor teams.
+  "canManageInsurance",
   "canViewAuditLogs",
   "canManageFeatureFlags",
   "canAccessPlatformAdmin",
@@ -96,6 +101,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "canManageVendors",
     "canReviewCaptures",
     "canVerifyRepairs",
+    "canManageInsurance",
   ],
 
   [Role.REGIONAL_MANAGER]: [

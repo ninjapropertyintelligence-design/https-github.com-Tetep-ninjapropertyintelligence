@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { NotificationType, Role } from "@/generated/prisma/client";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, isOrgWideRole } from "@/lib/permissions";
 import { appBaseUrl, sendEmail } from "@/lib/email";
 import { notificationEmail } from "@/lib/email-templates";
 import { usersWithEmailOff } from "@/lib/notification-preferences";
@@ -78,6 +78,29 @@ export async function notifyCaptureReviewers(params: {
   });
   if (reviewers.length === 0) return;
   await deliver(params.organizationId, reviewers.map((m) => m.userId), params);
+}
+
+/**
+ * Tells the people who may see an organization's insurance details — and
+ * nobody else. Insurance is owner-level information, so a property
+ * stakeholder such as a facilities manager is never told about a renewal.
+ * Only organization-wide roles are included: they are in scope for every
+ * property, so the property needs no separate check.
+ */
+export async function notifyInsuranceManagers(params: {
+  organizationId: string;
+  type: NotificationType;
+  title: string;
+  body?: string;
+  link?: string;
+}) {
+  const roles = Object.values(Role).filter((role) => hasPermission(role, "canManageInsurance") && isOrgWideRole(role));
+  const managers = await prisma.membership.findMany({
+    where: { organizationId: params.organizationId, role: { in: roles } },
+    select: { userId: true },
+  });
+  if (managers.length === 0) return;
+  await deliver(params.organizationId, managers.map((m) => m.userId), params);
 }
 
 export async function notifyUser(params: {

@@ -217,6 +217,7 @@ enum NotificationType {
   REPAIR_SUBMITTED
   REPAIR_VERIFIED
   REPAIR_SENT_BACK
+  INSURANCE_RENEWAL_DUE
 }
 
 /// Which side of a repair a photo shows. Null for evidence that is not
@@ -420,6 +421,7 @@ model User {
   collections            Collection[]             @relation("CollectionCreatedBy")
   collectedItems         CollectionItem[]         @relation("CollectionItemAddedBy")
   createdEmbeds          SpatialEmbed[]           @relation("SpatialEmbedCreatedBy")
+  createdInsurancePolicies InsurancePolicy[]      @relation("InsurancePolicyCreatedBy")
   flaggedEvidence        Evidence[]               @relation("EvidenceFlaggedBy")
   evidenceComments       EvidenceComment[]
   createdProjects        Project[]                @relation("ProjectCreatedBy")
@@ -613,6 +615,7 @@ model Organization {
   overlays             PropertyOverlay[]
   collections          Collection[]
   spatialEmbeds        SpatialEmbed[]
+  insurancePolicies    InsurancePolicy[]
   tagTypes             TagType[]
   tagValues            TagValue[]
 
@@ -708,6 +711,7 @@ model Property {
   projects        Project[]
   overlays        PropertyOverlay[]
   spatialEmbeds   SpatialEmbed[]
+  insurancePolicies InsurancePolicy[]
   tagValues       TagValue[]
 
   /**
@@ -1148,6 +1152,58 @@ model SpatialEmbed {
   createdBy    User?        @relation("SpatialEmbedCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([propertyId])
+}
+
+// ---------------------------------------------------------------------------
+// Insurance (stage 1)
+// ---------------------------------------------------------------------------
+
+enum InsurancePolicyType {
+  PROPERTY
+  GENERAL_LIABILITY
+  BUSINESS_INTERRUPTION
+  WORKERS_COMPENSATION
+  EQUIPMENT_BREAKDOWN
+  OTHER
+}
+
+/// Who insures a property, and when the policy renews.
+///
+/// Stage 1 on purpose: provider, broker, type and renewal date are what is
+/// needed to time an audit ahead of renewal and to know whom a report goes to.
+/// Policy numbers, limits, premiums and claims are deliberately NOT here —
+/// they are added only when a feature needs them, and each is more sensitive
+/// than the last. Visible only to `canManageInsurance` (Owner, Portfolio
+/// Admin), never to the wider property team.
+model InsurancePolicy {
+  id             String              @id @default(cuid())
+  organizationId String
+  propertyId     String
+  policyType     InsurancePolicyType
+  providerName   String
+  brokerName     String?
+  brokerEmail    String?
+  brokerPhone    String?
+  /// Who at the business looks after this relationship — free text, because
+  /// it is often not a platform user.
+  contactName    String?
+  /// Calendar date the policy renews. Stored as a date, not an instant, so no
+  /// timezone can move it a day.
+  renewalDate    DateTime            @db.Date
+  /// The renewal date the reminder was last sent for. When the date changes
+  /// (the policy renewed), it no longer matches and the next cycle reminds
+  /// again; until then the daily sweep stays quiet.
+  reminderSentForRenewal DateTime?   @db.Date
+  createdById    String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("InsurancePolicyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([propertyId])
+  @@index([organizationId, renewalDate])
 }
 
 // ---------------------------------------------------------------------------
