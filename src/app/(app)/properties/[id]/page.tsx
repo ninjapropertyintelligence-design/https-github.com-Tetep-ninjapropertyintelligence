@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getSessionContext, propertyScopeWhere, captureReviewWhere, can, SessionContext } from "@/lib/session-context";
+import { evidenceScopeWhere } from "@/lib/tenant-scope";
 import { prisma } from "@/lib/prisma";
 import { getLatestHealthSnapshot, getDataConfidenceWarnings, CategoryBreakdownEntry } from "@/lib/scoring";
 import { ScoringCategory } from "@/lib/scoring-categories";
@@ -41,6 +42,11 @@ import { getPropertyMedia } from "@/lib/media-gallery";
 import { getVocabulary } from "@/lib/tag-service";
 import { myCollections } from "@/lib/collection-service";
 import { MediaGallery } from "@/components/media/MediaGallery";
+import { InsurancePolicies } from "@/components/property/InsurancePolicies";
+import { listPolicies } from "@/lib/insurance-service";
+import { AssetSuggestions } from "@/components/asset/AssetSuggestions";
+import { MatterportImportButton } from "@/components/asset/MatterportImportButton";
+import { listAssetSuggestions } from "@/lib/ai/asset-suggestions";
 import { AddKitchenEquipmentButton } from "@/components/kitchen/AddKitchenEquipmentButton";
 import { KITCHEN_ZONES, findKitchenEquipment } from "@/lib/restaurant-kitchen";
 import { listExpiries } from "@/lib/expiry-service";
@@ -99,7 +105,7 @@ export default async function PropertyDetailPage({
         </div>
       </div>
 
-      <PropertyTabs propertyId={property.id} active={tab} />
+      <PropertyTabs propertyId={property.id} active={tab} showInsurance={can(ctx, "canManageInsurance")} />
 
       <TabContent propertyId={property.id} tab={tab} captureId={capture} propertyName={property.name} ctx={ctx} />
     </div>
@@ -122,7 +128,7 @@ async function TabContent({
   const canViewAI = ctx.permissions.includes("canViewAI");
   switch (tab) {
     case "assets":
-      return <AssetsTab propertyId={propertyId} canManageAssets={can(ctx, "canManageAssets")} />;
+      return <AssetsTab propertyId={propertyId} canManageAssets={can(ctx, "canManageAssets")} ctx={ctx} />;
     case "issues":
       return <IssuesTab propertyId={propertyId} />;
     case "assessments":
@@ -147,6 +153,8 @@ async function TabContent({
       return <MediaTab propertyId={propertyId} ctx={ctx} />;
     case "reports":
       return <ReportsTab propertyId={propertyId} propertyName={propertyName} />;
+    case "insurance":
+      return <InsuranceTab propertyId={propertyId} ctx={ctx} />;
     case "ai":
       return canViewAI ? (
         <AskAiInline placeholder="What's wrong with this property?" propertyId={propertyId} propertyName={propertyName} />
@@ -209,18 +217,61 @@ async function OverviewTabLoader({ propertyId, ctx }: { propertyId: string; ctx:
   );
 }
 
-async function AssetsTab({ propertyId, canManageAssets }: { propertyId: string; canManageAssets: boolean }) {
+async function AssetsTab({ propertyId, canManageAssets, ctx }: { propertyId: string; canManageAssets: boolean; ctx: SessionContext }) {
   const assets = await prisma.asset.findMany({
     where: { propertyId },
     orderBy: { healthScore: "asc" },
     include: { area: { select: { name: true } } },
   });
+  // The AI inventory tools belong to the people who may add assets.
+  const canSuggest = can(ctx, "canManageAssets");
+  const [suggestions, photos] = canSuggest
+    ? await Promise.all([
+        listAssetSuggestions(ctx, propertyId),
+        prisma.evidence.findMany({
+          where: { AND: [evidenceScopeWhere(ctx), { propertyId, type: { in: ["PHOTO", "IMAGE_360", "DRONE_IMAGE"] } }] },
+          orderBy: [{ captureDate: "desc" }, { createdAt: "desc" }],
+          take: 60,
+          select: { id: true, type: true },
+        }),
+      ])
+    : [[], []];
+  const matterportLinked =
+    canSuggest && (await prisma.matterportPropertyLink.count({ where: { propertyId } })) > 0;
+  const suggester = canSuggest ? (
+    <Card className="mb-4">
+      <CardHeader title="Find assets with AI" subtitle="Suggests the equipment visible in your photos, for you to confirm" />
+      <CardBody>
+        {matterportLinked ? (
+          <div className="mb-4">
+            <MatterportImportButton propertyId={propertyId} />
+          </div>
+        ) : null}
+        <AssetSuggestions
+          propertyId={propertyId}
+          photos={photos}
+          hasAssets={assets.length > 0}
+          suggestions={suggestions.map((x) => ({
+            id: x.id,
+            evidenceId: x.evidenceId,
+            name: x.name,
+            assetType: x.assetType,
+            category: x.category,
+            location: x.location,
+            notes: x.notes,
+            confidence: x.confidence,
+          }))}
+        />
+      </CardBody>
+    </Card>
+  ) : null;
   const hasKitchen = assets.some((a) => findKitchenEquipment(a.assetType));
   const kitchenAction = canManageAssets ? <AddKitchenEquipmentButton propertyId={propertyId} hasKitchen={hasKitchen} /> : null;
 
   if (assets.length === 0) {
     return (
       <div className="space-y-3">
+        {suggester}
         <EmptyState title="No assets recorded yet" description="Add assets to start tracking condition, cost, and history for this property." />
         {kitchenAction ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -248,6 +299,7 @@ async function AssetsTab({ propertyId, canManageAssets }: { propertyId: string; 
 
   return (
     <div className="space-y-3">
+      {suggester}
       {kitchenAction ? <div className="flex justify-end">{kitchenAction}</div> : null}
       {groupNames.map((groupName) => (
         <Card key={groupName || "none"}>
@@ -641,6 +693,34 @@ async function DigitalTwinTab({ propertyId, ctx }: { propertyId: string; ctx: Se
             </ul>
           )}
         </div>
+      </CardBody>
+    </Card>
+  );
+}
+
+async function InsuranceTab({ propertyId, ctx }: { propertyId: string; ctx: SessionContext }) {
+  // Not just hidden from the tab bar: a link typed by hand gets the same answer.
+  if (!can(ctx, "canManageInsurance")) {
+    return <EmptyState title="Not available" description="Insurance details are visible to Owners and Portfolio Admins only." />;
+  }
+  const policies = await listPolicies(ctx, propertyId);
+  return (
+    <Card>
+      <CardHeader title="Insurance" subtitle="Who insures this property and when it renews" />
+      <CardBody>
+        <InsurancePolicies
+          propertyId={propertyId}
+          policies={policies.map((p) => ({
+            id: p.id,
+            policyType: p.policyType,
+            providerName: p.providerName,
+            brokerName: p.brokerName,
+            brokerEmail: p.brokerEmail,
+            brokerPhone: p.brokerPhone,
+            contactName: p.contactName,
+            renewalDate: p.renewalDate.toISOString(),
+          }))}
+        />
       </CardBody>
     </Card>
   );

@@ -29,7 +29,8 @@ export class MatterportProvider implements InteriorCaptureProvider {
     private token: string | undefined,
     private secret: string | undefined,
     private sdkKey: string | undefined,
-    private apiBaseUrl: string = process.env.MATTERPORT_API_BASE_URL ?? "https://api.matterport.com/api/models/graph",
+    private apiBaseUrl: string = process.env.MATTERPORT_API_BASE_URL ??
+      "https://api.matterport.com/api/models/graph",
   ) {}
 
   isConfigured(): boolean {
@@ -48,29 +49,42 @@ export class MatterportProvider implements InteriorCaptureProvider {
   }
 
   private authHeader(): string {
-    return "Basic " + Buffer.from(`${this.token}:${this.secret}`).toString("base64");
+    return (
+      "Basic " + Buffer.from(`${this.token}:${this.secret}`).toString("base64")
+    );
   }
 
-  private async graphql<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
-    return withObservability("matterport.api_call", { provider: "matterport" }, async () => {
-      const res = await fetch(this.apiBaseUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: this.authHeader(),
-        },
-        body: JSON.stringify({ query, variables }),
-      });
-      if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new Error(`Matterport API returned ${res.status}: ${body.slice(0, 500)}`);
-      }
-      const json = await res.json();
-      if (json.errors?.length) {
-        throw new Error(`Matterport API error: ${json.errors.map((e: { message: string }) => e.message).join("; ")}`);
-      }
-      return json.data as T;
-    });
+  private async graphql<T>(
+    query: string,
+    variables?: Record<string, unknown>,
+  ): Promise<T> {
+    return withObservability(
+      "matterport.api_call",
+      { provider: "matterport" },
+      async () => {
+        const res = await fetch(this.apiBaseUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: this.authHeader(),
+          },
+          body: JSON.stringify({ query, variables }),
+        });
+        if (!res.ok) {
+          const body = await res.text().catch(() => "");
+          throw new Error(
+            `Matterport API returned ${res.status}: ${body.slice(0, 500)}`,
+          );
+        }
+        const json = await res.json();
+        if (json.errors?.length) {
+          throw new Error(
+            `Matterport API error: ${json.errors.map((e: { message: string }) => e.message).join("; ")}`,
+          );
+        }
+        return json.data as T;
+      },
+    );
   }
 
   async connect(): Promise<InteriorConnectResult> {
@@ -83,7 +97,13 @@ export class MatterportProvider implements InteriorCaptureProvider {
       await this.listSpaces();
       return { status: "CONNECTED" };
     } catch (err) {
-      return { status: "ERROR", errorMessage: err instanceof Error ? err.message : "Unknown Matterport connection error" };
+      return {
+        status: "ERROR",
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : "Unknown Matterport connection error",
+      };
     }
   }
 
@@ -115,8 +135,14 @@ export class MatterportProvider implements InteriorCaptureProvider {
       throw new Error("Matterport is not configured");
     }
     const data = await this.graphql<{
-      models: { totalResults: number; nextOffset: string | null; results: Array<{ id: string; name: string | null }> | null } | null;
-    }>(`query ListModels { models(pageSize: 100) { totalResults nextOffset results { id name } } }`);
+      models: {
+        totalResults: number;
+        nextOffset: string | null;
+        results: Array<{ id: string; name: string | null }> | null;
+      } | null;
+    }>(
+      `query ListModels { models(pageSize: 100) { totalResults nextOffset results { id name } } }`,
+    );
 
     return (data.models?.results ?? []).map((model) => ({
       externalSpaceId: model.id,
@@ -129,7 +155,9 @@ export class MatterportProvider implements InteriorCaptureProvider {
     }));
   }
 
-  async getSpace(externalSpaceId: string): Promise<InteriorSpaceSummary | null> {
+  async getSpace(
+    externalSpaceId: string,
+  ): Promise<InteriorSpaceSummary | null> {
     if (!this.isConfigured()) {
       throw new Error("Matterport is not configured");
     }
@@ -138,7 +166,9 @@ export class MatterportProvider implements InteriorCaptureProvider {
     // fails the entire query rather than just that field.
     const data = await this.graphql<{
       model: { id: string; name: string | null } | null;
-    }>(`query GetModel($id: ID!) { model(id: $id) { id name } }`, { id: externalSpaceId });
+    }>(`query GetModel($id: ID!) { model(id: $id) { id name } }`, {
+      id: externalSpaceId,
+    });
     if (!data.model) return null;
     return {
       externalSpaceId: data.model.id,
@@ -148,7 +178,9 @@ export class MatterportProvider implements InteriorCaptureProvider {
     };
   }
 
-  async syncSpace(externalSpaceId: string): Promise<InteriorSpaceSummary | null> {
+  async syncSpace(
+    externalSpaceId: string,
+  ): Promise<InteriorSpaceSummary | null> {
     // Re-fetching is the "sync" — the Model API has no separate
     // resync/refresh mutation to trigger; metadata is authoritative live.
     return this.getSpace(externalSpaceId);
@@ -169,15 +201,105 @@ export class MatterportProvider implements InteriorCaptureProvider {
     };
   }
 
+  /**
+   * The photos of a space, as downloadable images.
+   *
+   * The field that holds them could not be verified from the environment this
+   * is developed in (see scripts/matterport-introspect.ts), so this tries the
+   * likely shapes in turn and uses the first one the API accepts. GraphQL
+   * rejects the whole query for one unknown field, which makes trying each
+   * shape cheap and safe. When none is accepted the error lists the fields
+   * the Model type really has, so the fix is one read away rather than a guess.
+   */
+  async listSpaceImages(externalSpaceId: string): Promise<MatterportImage[]> {
+    if (!this.isConfigured()) throw new Error("Matterport is not configured");
+    const attempts: Array<{
+      query: string;
+      read: (d: unknown) => MatterportImage[];
+    }> = [
+      {
+        query: `query SpaceImages($id: ID!) { model(id: $id) { images { id src: url } } }`,
+        read: (d) =>
+          readImages((d as { model?: { images?: unknown } })?.model?.images),
+      },
+      {
+        query: `query SpaceImages($id: ID!) { model(id: $id) { assets { photos { id url } } } }`,
+        read: (d) =>
+          readImages(
+            (d as { model?: { assets?: { photos?: unknown } } })?.model?.assets
+              ?.photos,
+          ),
+      },
+      {
+        query: `query SpaceImages($id: ID!) { model(id: $id) { photos { id url } } }`,
+        read: (d) =>
+          readImages((d as { model?: { photos?: unknown } })?.model?.photos),
+      },
+    ];
+    const failures: string[] = [];
+    for (const attempt of attempts) {
+      try {
+        const data = await this.graphql<unknown>(attempt.query, {
+          id: externalSpaceId,
+        });
+        return attempt.read(data);
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    let fields = "unknown";
+    try {
+      const data = await this.graphql<{
+        __type: { fields: Array<{ name: string }> } | null;
+      }>(`query { __type(name: "Model") { fields { name } } }`);
+      fields = data.__type?.fields.map((f) => f.name).join(", ") ?? "unknown";
+    } catch {
+      // Introspection can be switched off for an account; the failures below still say why.
+    }
+    throw new Error(
+      `Matterport would not list this space's photos. The Model type offers: ${fields}. First error: ${failures[0] ?? "none"}`,
+    );
+  }
+
   private mapStatus(matterportStatus: string): InteriorSpaceSummary["status"] {
     const normalized = matterportStatus?.toUpperCase() ?? "";
-    if (normalized.includes("PROCESS") || normalized === "PENDING") return "SYNCING";
+    if (normalized.includes("PROCESS") || normalized === "PENDING")
+      return "SYNCING";
     if (normalized === "ERROR" || normalized === "FAILED") return "ERROR";
     return "READY";
   }
 }
 
+/** A photo of a space, with a URL it can be downloaded from. */
+export interface MatterportImage {
+  id: string;
+  url: string;
+}
+
+function readImages(value: unknown): MatterportImage[] {
+  if (!Array.isArray(value)) return [];
+  const out: MatterportImage[] = [];
+  for (const item of value) {
+    const row = item as { id?: unknown; url?: unknown; src?: unknown };
+    const url =
+      typeof row.url === "string"
+        ? row.url
+        : typeof row.src === "string"
+          ? row.src
+          : null;
+    if (typeof row.id === "string" && url) out.push({ id: row.id, url });
+  }
+  return out;
+}
+
 let cached: MatterportProvider | null = null;
+
+/** Tests swap the provider so no call leaves the machine. */
+export function __setMatterportProviderForTest(
+  provider: MatterportProvider | null,
+) {
+  cached = provider;
+}
 
 /** Singleton reading env-configured platform-level Matterport credentials. */
 export function getMatterportProvider(): MatterportProvider {

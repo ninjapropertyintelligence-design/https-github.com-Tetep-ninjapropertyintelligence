@@ -34,7 +34,8 @@ const baseCtx = (): SessionContext => ({
   userId: staff.id,
   userName: "Staff",
   userEmail: `staff-${suffix}@example.com`,
-  isPlatformAdmin: false,
+  // The platform team: the only people who see vendor work before it is approved.
+  isPlatformAdmin: true,
   organizationId: org.id,
   organizationName: "AIPA Org",
   membershipId: "irrelevant",
@@ -47,9 +48,9 @@ const baseCtx = (): SessionContext => ({
   impersonation: null,
 });
 const staffCtx = baseCtx;
-const vendorCtx = (): SessionContext => ({ ...baseCtx(), userId: vendorUser.id, role: Role.VENDOR, vendorId: vendor.id });
+const vendorCtx = (): SessionContext => ({ ...baseCtx(), isPlatformAdmin: false, userId: vendorUser.id, role: Role.VENDOR, vendorId: vendor.id });
 const otherVendorCtx = (): SessionContext => ({ ...vendorCtx(), userId: otherVendorUser.id });
-const viewerCtx = (): SessionContext => ({ ...baseCtx(), role: Role.VIEWER });
+const viewerCtx = (): SessionContext => ({ ...baseCtx(), isPlatformAdmin: false, role: Role.VIEWER });
 
 /** A provider that answers with a fixed analysis and counts its calls. */
 function fakeProvider(output: unknown): AIProvider & { calls: number } {

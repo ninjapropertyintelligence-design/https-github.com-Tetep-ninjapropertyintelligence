@@ -21,6 +21,8 @@ export function getNavItems(ctx: SessionContext): NavItem[] {
       { label: "Capture Jobs", href: "/admin/capture-jobs", section: "Manage", icon: "capture" },
       { label: "Vendors", href: "/admin/vendors", section: "Manage", icon: "vendor" },
       { label: "Platform Administration", href: "/admin", section: "Administration", icon: "platform" },
+      { label: "Customers", href: "/admin/customers", section: "Administration", icon: "building" },
+      { label: "Vendor Directory", href: "/admin/vendor-directory", section: "Administration", icon: "vendor" },
       { label: "Security", href: "/settings/security", section: "Administration", icon: "shield" },
       { label: "Notifications", href: "/settings/notifications", section: "Administration", icon: "bell" },
     ];

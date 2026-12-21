@@ -15,6 +15,9 @@
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
     "db:seed": "node --env-file=.env node_modules/.bin/tsx prisma/seed.ts",
+    "db:seed-reference": "node --env-file=.env node_modules/.bin/tsx scripts/seed-reference.ts",
+    "admin:create": "node --env-file=.env node_modules/.bin/tsx scripts/create-platform-admin.ts",
+    "demo:remove": "node --env-file=.env node_modules/.bin/tsx scripts/remove-demo-data.ts",
     "db:studio": "prisma studio",
     "dr:backup": "node --env-file=.env node_modules/.bin/tsx scripts/backup.ts",
     "dr:verify": "node --env-file=.env node_modules/.bin/tsx scripts/dr-verify.ts",
@@ -30,7 +33,7 @@
     "bcryptjs": "^3.0.3",
     "geotiff": "^2.1.3",
     "mapbox-gl": "^3.28.1",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "next-auth": "^5.0.0-beta.32",
     "openai": "^7.5.0",
     "pdf-parse": "^2.4.5",
@@ -42,7 +45,7 @@
     "read-excel-file": "^9.3.10",
     "sharp": "^0.35.5",
     "three": "^0.185.1",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
@@ -58,7 +61,7 @@
     "@vitejs/plugin-react": "^6.0.5",
     "dotenv": "^17.4.2",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.4.6",
     "fflate": "^0.8.3",
     "tailwindcss": "^4",
     "tsx": "^4.23.12",
@@ -69,8 +72,10 @@
   "overrides": {
     "brace-expansion@^1": "1.1.21",
     "brace-expansion@^5": "5.0.12",
-    "fast-uri@^3": "3.1.8",
+    "fast-uri@^3": "3.1.9",
     "js-yaml@^4": "4.3.2",
-    "source-map-js@^1": "1.2.2"
+    "semver@^7": "7.8.6",
+    "source-map-js@^1": "1.2.2",
+    "vite@^8": "8.4.5"
   }
 }

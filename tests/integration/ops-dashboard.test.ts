@@ -36,7 +36,8 @@ function staffCtx(): SessionContext {
     userId: staff.id,
     userName: "Ops Staff",
     userEmail: `ops-${suffix}@example.com`,
-    isPlatformAdmin: false,
+    // Orders the work and approves what vendors deliver: the platform team.
+    isPlatformAdmin: true,
     organizationId: org.id,
     organizationName: "Ops Org",
     membershipId: membership.id,

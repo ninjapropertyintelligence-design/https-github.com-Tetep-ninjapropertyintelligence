@@ -15,7 +15,7 @@ export interface NotificationTypeInfo {
   type: NotificationType;
   label: string;
   description: string;
-  group: "Capture work" | "Repairs" | "Issues" | "Expirations" | "Assessments" | "Processing and reports" | "Team";
+  group: "Capture work" | "Repairs" | "Issues" | "Expirations" | "Insurance" | "Assessments" | "Processing and reports" | "Team";
 }
 
 /** Every notification type, in the order the settings page shows them. */
@@ -79,6 +79,12 @@ export const NOTIFICATION_CATALOG: NotificationTypeInfo[] = [
     label: "Inspection or certificate expired",
     description: "Something at a store you look after has passed its expiry date and has not been renewed.",
     group: "Expirations",
+  },
+  {
+    type: "INSURANCE_RENEWAL_DUE",
+    label: "Insurance renewal coming up",
+    description: "A property's insurance renews within 90 days, so its audit report should be prepared.",
+    group: "Insurance",
   },
   {
     type: "ASSESSMENT_DUE",
