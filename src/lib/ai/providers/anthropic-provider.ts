@@ -29,10 +29,10 @@ export class AnthropicProvider implements AIProvider {
     return true;
   }
 
-  async generateResponse(params: { system: string; prompt: string }): Promise<string> {
+  async generateResponse(params: { system: string; prompt: string; maxTokens?: number }): Promise<string> {
     const response = await this.client.messages.create({
       model: MODEL,
-      max_tokens: 2048,
+      max_tokens: params.maxTokens ?? 2048,
       system: params.system,
       messages: [{ role: "user", content: params.prompt }],
     });

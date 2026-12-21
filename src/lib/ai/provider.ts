@@ -71,7 +71,7 @@ export interface AIProvider {
   supportsVision(): boolean;
   supportsStructuredOutput(): boolean;
   /** Single-shot text generation, no tools. */
-  generateResponse(params: { system: string; prompt: string }): Promise<string>;
+  generateResponse(params: { system: string; prompt: string; maxTokens?: number }): Promise<string>;
   /**
    * One image plus a prompt in, JSON matching `schema` out. Used by photo
    * analysis, which needs a machine-readable answer (a score, a severity),

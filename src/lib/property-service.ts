@@ -1,23 +1,25 @@
 import { prisma } from "@/lib/prisma";
+import { z } from "zod";
 import { ApiError } from "@/lib/api-error";
+import { createPropertySchema } from "@/lib/validation";
 import { writeAuditLog } from "@/lib/audit";
 import { emitEvent, EVENT_TYPES } from "@/lib/events";
 import { resolvePropertyCoordinates } from "@/lib/geocoding-service";
-import { createPropertySchema } from "@/lib/validation";
-import type { z } from "zod";
 import type { SessionContext } from "@/lib/tenant-scope";
 
 export type CreatePropertyInput = z.infer<typeof createPropertySchema>;
 
 /**
- * Adds a location to the caller's organization.
+ * Creates one property in the caller's organization.
  *
- * Shared by the API route and by the platform admin adding a customer's
- * location while operating inside that customer. The caller's permission is
- * checked by the route; the portfolio and region are re-checked here against
- * the caller's organization, because ids from a client are never trusted.
+ * Shared by the customer's own property API and the platform team adding a
+ * site while ordering capture work, so both validate the portfolio and
+ * region, geocode, and record the same audit trail. Callers check who may
+ * create; this checks what is being created.
  */
 export async function createProperty(ctx: SessionContext, input: CreatePropertyInput) {
+  // Portfolio/region must belong to the caller's organization — never trust
+  // client-supplied IDs blindly, even ones that "look like" valid CUIDs.
   const portfolio = await prisma.portfolio.findFirst({
     where: { id: input.portfolioId, organizationId: ctx.organizationId },
   });
@@ -31,7 +33,8 @@ export async function createProperty(ctx: SessionContext, input: CreatePropertyI
   }
 
   // Geocode the address when the caller didn't supply coordinates, so the
-  // property shows up on the Portfolio Map (spec §11). Never fatal.
+  // property actually shows up on the Portfolio Map (spec §11). Never
+  // fatal — see resolvePropertyCoordinates.
   const coordinates = await resolvePropertyCoordinates({
     explicitLatitude: input.latitude,
     explicitLongitude: input.longitude,
@@ -82,8 +85,8 @@ export async function createProperty(ctx: SessionContext, input: CreatePropertyI
       action: "property.created",
       entityType: "Property",
       entityId: property.id,
-      // How the coordinates were obtained, so a geocoder's low-confidence
-      // guess is never mistaken for a surveyed position.
+      // Records how the coordinates were obtained, so a geocoder's
+      // low-confidence guess is never mistaken for a surveyed position.
       metadata: {
         coordinateSource: coordinates.geocodeConfidence
           ? "geocoded"

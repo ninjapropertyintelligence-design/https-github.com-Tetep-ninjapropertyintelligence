@@ -11,6 +11,7 @@ import {
   parseGeoJson,
   RASTER_MIME_TYPES,
 } from "@/lib/overlay-validation";
+import { hasNoEdges, isPlanSheet, isPlanSheetCategory, SHEET_DISPLAY_EDGE, SHEET_DISPLAY_MAX_BYTES, sheetDisplayKey } from "@/lib/plan-pins";
 import type { OverlayCategory, OverlayKind } from "@/generated/prisma/client";
 
 /**
@@ -102,9 +103,14 @@ export async function createOverlay(ctx: SessionContext, input: CreateOverlayInp
       throw new ApiError(400, "A raster overlay must be a PNG, JPEG or WebP image");
     }
     if (bytes.byteLength > MAX_RASTER_BYTES) throw new ApiError(400, "That image is larger than 40 MB");
-    const problem = boundsProblem(input as Parameters<typeof boundsProblem>[0]);
-    if (problem) throw new ApiError(400, problem);
-    bounds = { north: input.north!, south: input.south!, east: input.east!, west: input.west! };
+    // A drawing with no map edges is a plan sheet: shown on its own for
+    // pinning photos to, never laid on the map. Aerials always need edges.
+    const sheet = hasNoEdges(input) && isPlanSheetCategory(input.category ?? "AERIAL");
+    if (!sheet) {
+      const problem = boundsProblem(input as Parameters<typeof boundsProblem>[0]);
+      if (problem) throw new ApiError(400, problem);
+      bounds = { north: input.north!, south: input.south!, east: input.east!, west: input.west! };
+    }
   } else {
     if (bytes.byteLength > MAX_VECTOR_BYTES) throw new ApiError(400, "That GeoJSON file is larger than 5 MB");
     const parsed = parseGeoJson(bytes.toString("utf8"));
@@ -185,13 +191,15 @@ export async function deleteOverlay(ctx: SessionContext, overlayId: string) {
   requireManager(ctx);
   const overlay = await loadOverlay(ctx, overlayId);
   await prisma.propertyOverlay.delete({ where: { id: overlay.id } });
-  await getStorageProvider()
-    .delete(overlay.storageKey)
-    .catch(() => {
-      // The row is gone, which is what the person asked for. An orphaned
-      // object is a storage-cost problem the tiering sweep can find, not a
-      // reason to tell them the delete failed.
-    });
+  for (const key of [overlay.storageKey, sheetDisplayKey(overlay.storageKey)]) {
+    await getStorageProvider()
+      .delete(key)
+      .catch(() => {
+        // The row is gone, which is what the person asked for. An orphaned
+        // object is a storage-cost problem the tiering sweep can find, not a
+        // reason to tell them the delete failed.
+      });
+  }
   await writeAuditLog({
     organizationId: ctx.organizationId,
     actorUserId: ctx.userId,
@@ -208,4 +216,55 @@ export async function readOverlayContent(ctx: SessionContext, overlayId: string)
   const bytes = await getStorageProvider().readBytes(overlay.storageKey);
   if (!bytes) throw new ApiError(404, "This overlay's file is no longer present in storage");
   return { bytes, mimeType: overlay.mimeType };
+}
+
+/** The plan sheets of a property: image overlays with no map edges, for pinning photos to. */
+export async function listPlanSheets(ctx: SessionContext, propertyId: string) {
+  await assertPropertyInScope(ctx, propertyId);
+  const rows = await prisma.propertyOverlay.findMany({
+    where: { propertyId, organizationId: ctx.organizationId, kind: "RASTER", north: null, south: null, east: null, west: null },
+    orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+    select: { id: true, name: true, category: true, floor: { select: { id: true, name: true } } },
+  });
+  return rows.map((r) => ({ id: r.id, name: r.name, category: r.category, floorName: r.floor?.name ?? null }));
+}
+
+/**
+ * A plan sheet's display copy: a JPEG no longer than SHEET_DISPLAY_EDGE,
+ * made on first request and kept. The original can be up to 40 MB, past
+ * what a function response may carry, and a phone does not need it.
+ * Falls back to the original when it cannot be decoded or resized.
+ */
+export async function readPlanSheetDisplay(ctx: SessionContext, overlayId: string) {
+  const overlay = await loadOverlay(ctx, overlayId);
+  if (!isPlanSheet(overlay)) return readOverlayContent(ctx, overlayId);
+  const storage = getStorageProvider();
+  const key = sheetDisplayKey(overlay.storageKey);
+  const existing = await storage.readBytes(key);
+  if (existing) return { bytes: existing, mimeType: "image/jpeg" };
+  const original = await storage.readBytes(overlay.storageKey);
+  if (!original) throw new ApiError(404, "This sheet's file is no longer present in storage");
+  const { default: sharp } = await import("sharp");
+  let display: Buffer | null = null;
+  // A dense drawing can still come out large at full edge; step down until
+  // the copy fits comfortably under the 4.5 MB function response limit.
+  for (const [edge, quality] of [[SHEET_DISPLAY_EDGE, 82], [3200, 76], [2400, 70]] as const) {
+    try {
+      display = await sharp(original, { failOn: "error", limitInputPixels: 400_000_000 })
+        .rotate()
+        .resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true })
+        .flatten({ background: "#ffffff" })
+        .jpeg({ quality, mozjpeg: true })
+        .toBuffer();
+    } catch {
+      display = null;
+      break;
+    }
+    if (display.byteLength <= SHEET_DISPLAY_MAX_BYTES) break;
+  }
+  if (!display) return { bytes: original, mimeType: overlay.mimeType };
+  await storage.writeBytes(key, display).catch((err) => {
+    console.warn(`[overlay-service] could not store ${key}:`, err instanceof Error ? err.message : err);
+  });
+  return { bytes: display, mimeType: "image/jpeg" };
 }

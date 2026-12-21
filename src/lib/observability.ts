@@ -29,12 +29,19 @@ export type ObservabilityEvent =
   | "analytics.record_failed"
   | "drone.processing_job"
   | "geocoding.request"
+  | "mapbox.api_call"
   | "ai.tool_call"
+  /** One checklist PDF read into a template draft. Never carries the document's content. */
+  | "checklist_pdf.read"
   | "ai.provider_call"
   | "ai.photo_analysis_job"
   | "document.index_job"
   | "report.generate"
-  | "email.send";
+  | "email.send"
+  /** One store's expiry notice from the daily reminder job. */
+  | "expiry.reminder"
+  /** One attempt to read an expiry date off a photographed tag. */
+  | "ai.expiry_read";
 
 export interface ObservabilityFields {
   organizationId?: string;

@@ -5,7 +5,6 @@ import { Role } from "@/generated/prisma/client";
 import { Permission, hasPermission, permissionsForRole } from "@/lib/permissions";
 import { SessionContext, sessionPredatesPasswordChange } from "@/lib/tenant-scope";
 import { IMPERSONATION_COOKIE, resolveImpersonation } from "@/lib/impersonation";
-import { OPERATE_COOKIE, buildOperatingContext } from "@/lib/operate-mode";
 
 // Re-export the pure scope logic + type so existing call sites can keep
 // importing everything from "@/lib/session-context" — the split from
@@ -17,9 +16,14 @@ export {
   issueScopeWhere,
   canAccessProperty,
   captureReviewWhere,
-  canReviewCaptures,
   mfaPolicySatisfied,
   sessionPredatesPasswordChange,
+  isPlatformOperator,
+  platformActingContext,
+  contextForCaptureJob,
+  contextForCaptureEvidence,
+  contextForDroneOutput,
+  contextForDroneImage,
 } from "@/lib/tenant-scope";
 
 export const ACTIVE_ORG_COOKIE = "activeOrgId";
@@ -112,18 +116,6 @@ export async function getSessionContext(): Promise<SessionContext | null> {
         expiresAt: impersonation.expiresAt,
       },
     };
-  }
-
-  // A platform admin who has stepped into a customer (see operate-mode.ts).
-  // Resolved from the database on every request, like impersonation: the
-  // cookie only names a customer, and the platform-admin flag is re-read here,
-  // so removing someone's admin rights ends this mode on their next request.
-  if (user.isPlatformAdmin) {
-    const operatingOrgId = cookieStore.get(OPERATE_COOKIE)?.value;
-    if (operatingOrgId) {
-      const org = await prisma.organization.findUnique({ where: { id: operatingOrgId }, select: { id: true, name: true } });
-      if (org) return buildOperatingContext(user, org);
-    }
   }
 
   if (user.memberships.length === 0) {

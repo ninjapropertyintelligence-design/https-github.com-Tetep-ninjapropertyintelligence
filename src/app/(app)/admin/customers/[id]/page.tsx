@@ -6,7 +6,6 @@ import { ApiError } from "@/lib/api-error";
 import { ROLE_LABELS } from "@/lib/role-labels";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { InvitePersonForm } from "@/components/admin/InvitePersonForm";
-import { OpenCustomerButton } from "@/components/admin/OpenCustomerButton";
 
 export default async function CustomerPage({
   params,
@@ -44,16 +43,15 @@ export default async function CustomerPage({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <OpenCustomerButton organizationId={customer.id} to="/properties">
-            Add &amp; manage locations
-          </OpenCustomerButton>
-          <OpenCustomerButton
-            organizationId={customer.id}
-            to="/capture-jobs"
-            variant="secondary"
+          <Link
+            href={`/admin/capture-jobs/new?org=${customer.id}`}
+            className="rounded-lg bg-brand px-3.5 py-2 text-sm font-medium text-brand-foreground hover:bg-brand/90"
           >
-            Assign locations to vendors
-          </OpenCustomerButton>
+            Add locations &amp; send vendors
+          </Link>
+          <Link href={`/admin/vendors?org=${customer.id}`} className="rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-zinc-50">
+            Vendor logins
+          </Link>
         </div>
       </div>
 

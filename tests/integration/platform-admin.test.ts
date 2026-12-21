@@ -7,14 +7,11 @@ import {
   createOrganization,
   createVendorCompany,
   getCustomer,
-  inviteVendorUser,
-  listPendingApprovals,
   listVendorCompanies,
 } from "@/lib/platform-admin-service";
 import { createProperty } from "@/lib/property-service";
-import { buildOperatingContext } from "@/lib/operate-mode";
-import { createCaptureJob, issueCaptureJob, reviewCaptureSite } from "@/lib/capture-job-service";
-import type { SessionContext } from "@/lib/tenant-scope";
+import { createCaptureJob, issueCaptureJob } from "@/lib/capture-job-service";
+import { platformActingContext, type SessionContext } from "@/lib/tenant-scope";
 
 /**
  * The platform admin's powers, and the walls around them: only a platform
@@ -48,7 +45,7 @@ const customerOwnerCtx = (organizationId: string): SessionContext => ({
   organizationId,
   role: Role.OWNER,
 });
-const operating = (org: { id: string; name: string }) => buildOperatingContext(platformUser, org);
+const operating = (org: { id: string; name: string }) => platformActingContext(platformCtx(), org);
 
 const createdOrgIds: string[] = [];
 const createdCompanyIds: string[] = [];
@@ -109,7 +106,6 @@ describe("creating customers", () => {
     const { organization } = await newCustomer("Walled");
     await expect(createOrganization(customerOwnerCtx(organization.id), { name: "Sneaky Co" })).rejects.toMatchObject({ status: 403 });
     await expect(createVendorCompany(customerOwnerCtx(organization.id), { name: "Sneaky Vendor" })).rejects.toMatchObject({ status: 403 });
-    await expect(listPendingApprovals(customerOwnerCtx(organization.id))).rejects.toMatchObject({ status: 403 });
     await expect(
       assignVendorToCustomer({ ...platformCtx(), isPlatformAdmin: false }, "x", organization.id),
     ).rejects.toMatchObject({ status: 403 });
@@ -142,24 +138,10 @@ describe("shared vendors", () => {
     createdCompanyIds.push(c.id);
     await expect(createVendorCompany(platformCtx(), { name: `UNIQUE CO ${suffix}` })).rejects.toMatchObject({ status: 409 });
   });
-
-  it("invites a vendor's person with a vendor login tied to that customer's copy", async () => {
-    const org = (await newCustomer("VenInv")).organization;
-    const company = await createVendorCompany(platformCtx(), { name: `Inv Co ${suffix}` });
-    createdCompanyIds.push(company.id);
-    const { invitation } = await inviteVendorUser(platformCtx(), {
-      companyId: company.id,
-      organizationId: org.id,
-      email: `field-${suffix}@example.com`,
-    });
-    const copy = await prisma.vendor.findFirstOrThrow({ where: { organizationId: org.id, companyId: company.id } });
-    expect(invitation.role).toBe(Role.VENDOR);
-    expect(invitation.vendorId).toBe(copy.id);
-  });
 });
 
 describe("working inside a customer", () => {
-  it("adds a location, sends a vendor, and only the platform admin can approve", async () => {
+  it("adds a location and sends the assigned vendor to it", async () => {
     const org = (await newCustomer("Flow")).organization;
     const company = await createVendorCompany(platformCtx(), { name: `Flow Co ${suffix}` });
     createdCompanyIds.push(company.id);
@@ -178,19 +160,9 @@ describe("working inside a customer", () => {
     });
     await issueCaptureJob(ctx, job.id);
 
-    // Simulate the vendor submitting.
-    const site = job.sites[0];
-    await prisma.captureJobSite.update({ where: { id: site.id }, data: { status: "SUBMITTED", submittedAt: new Date() } });
-
-    const queue = await listPendingApprovals(platformCtx());
-    expect(queue.some((s) => s.id === site.id)).toBe(true);
-
-    // The customer's own Owner cannot approve it...
-    await expect(reviewCaptureSite(customerOwnerCtx(org.id), job.id, site.id, { accept: true })).rejects.toMatchObject({ status: 403 });
-    // ...the platform admin can.
-    await reviewCaptureSite(ctx, job.id, site.id, { accept: true });
-    expect((await prisma.captureJobSite.findUniqueOrThrow({ where: { id: site.id } })).status).toBe("ACCEPTED");
-    expect((await listPendingApprovals(platformCtx())).some((s) => s.id === site.id)).toBe(false);
+    // The vendor company's copy is what the job points at.
+    expect(job.vendorId).toBe(vendor.id);
+    expect(vendor.companyId).toBe(company.id);
   });
 
   it("cannot reach another customer's locations through the operating context", async () => {

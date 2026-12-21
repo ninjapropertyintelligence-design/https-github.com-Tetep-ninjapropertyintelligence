@@ -6,8 +6,8 @@ import {
   createInvitation,
   type CreateInvitationInput,
 } from "@/lib/invitation-service";
-import { buildOperatingContext } from "@/lib/operate-mode";
-import { CaptureJobSiteStatus, Role } from "@/generated/prisma/client";
+import { permissionsForRole } from "@/lib/permissions";
+import { Role } from "@/generated/prisma/client";
 import type { SessionContext } from "@/lib/tenant-scope";
 
 /**
@@ -80,7 +80,24 @@ async function actingContext(
   ]);
   if (!user) throw new ApiError(401, "Not authenticated");
   if (!org) throw new ApiError(404, "Customer not found");
-  return buildOperatingContext(user, org);
+  // Owner-level inside this one customer, which is what the invitation rules
+  // need to see to let the platform team invite an Owner or a Portfolio Admin.
+  return {
+    userId: user.id,
+    userName: user.name,
+    userEmail: user.email,
+    isPlatformAdmin: true,
+    organizationId: org.id,
+    organizationName: org.name,
+    membershipId: "",
+    role: Role.OWNER,
+    vendorId: null,
+    grants: [],
+    permissions: permissionsForRole(Role.OWNER),
+    mfaRequired: false,
+    mfaEnrolled: user.mfaEnabledAt !== null,
+    impersonation: null,
+  };
 }
 
 /**
@@ -346,59 +363,4 @@ export async function assignVendorToCustomer(
     metadata: { companyId, company: company.name },
   });
   return { vendor, created: true };
-}
-
-/**
- * Invites a person to work for a vendor company inside a customer, assigning
- * the company to the customer first when it is not already.
- */
-export async function inviteVendorUser(
-  ctx: SessionContext,
-  params: {
-    companyId: string;
-    organizationId: string;
-    email: string;
-    name?: string | null;
-  },
-) {
-  requirePlatformAdmin(ctx);
-  const { vendor } = await assignVendorToCustomer(
-    ctx,
-    params.companyId,
-    params.organizationId,
-  );
-  return inviteToOrganization(ctx, params.organizationId, {
-    email: params.email,
-    name: params.name ?? null,
-    role: Role.VENDOR,
-    vendorId: vendor.id,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Approvals
-// ---------------------------------------------------------------------------
-
-/** Sites a vendor has submitted that are waiting for the platform team, oldest first. */
-export async function listPendingApprovals(ctx: SessionContext) {
-  requirePlatformAdmin(ctx);
-  return prisma.captureJobSite.findMany({
-    where: { status: CaptureJobSiteStatus.SUBMITTED },
-    orderBy: { submittedAt: "asc" },
-    take: 200,
-    select: {
-      id: true,
-      submittedAt: true,
-      property: { select: { id: true, name: true, city: true } },
-      job: {
-        select: {
-          id: true,
-          title: true,
-          organizationId: true,
-          organization: { select: { name: true } },
-          vendor: { select: { name: true } },
-        },
-      },
-    },
-  });
 }

@@ -6,7 +6,6 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
 import { MfaRequiredGate } from "@/components/security/MfaRequiredGate";
 import { ImpersonationBanner } from "@/components/security/ImpersonationBanner";
-import { OperatingBanner } from "@/components/security/OperatingBanner";
 import { getMfaStatus } from "@/lib/mfa-service";
 
 // Every route under this layout requires a resolved session. This is the
@@ -28,7 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
 
   const navItems = getNavItems(ctx);
-  const roleLabel = ctx.isPlatformAdmin && (!ctx.organizationId || ctx.operatingAsAdmin) ? "Platform Admin" : ROLE_LABELS[ctx.role];
+  const roleLabel = ctx.isPlatformAdmin && !ctx.organizationId ? "Platform Admin" : ROLE_LABELS[ctx.role];
 
   // The shell bar spans the full width above the sidebar, rather than sitting
   // beside it: the product identity and global search belong to the whole
@@ -39,7 +38,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {ctx.impersonation ? (
         <ImpersonationBanner info={ctx.impersonation} organizationName={ctx.organizationName} />
       ) : null}
-      {ctx.operatingAsAdmin ? <OperatingBanner organizationName={ctx.organizationName} /> : null}
       <Header userName={ctx.userName} showAI={can(ctx, "canViewAI")} />
       <div className="flex min-h-0 flex-1">
         <Sidebar items={navItems} orgName={ctx.organizationName || "Platform Console"} roleLabel={roleLabel} />

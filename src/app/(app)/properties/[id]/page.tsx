@@ -21,6 +21,8 @@ import { DocumentSearchBox } from "@/components/property/DocumentSearchBox";
 import { AskAiInline } from "@/components/ai/AskAiInline";
 import { InteriorManager, InteriorStatusData } from "@/components/interior/InteriorManager";
 import { ExteriorManager, DroneCaptureData, MarkerData } from "@/components/exterior/ExteriorManager";
+import { DroneMapViewer } from "@/components/drone/DroneMapViewer";
+import { droneMapLayersFor } from "@/lib/drone-map-layers";
 import { SiteMap } from "@/components/property/SiteMap";
 import { Photo360Gallery } from "@/components/media/Photo360Gallery";
 import { NearbyProperties } from "@/components/property/NearbyProperties";
@@ -45,6 +47,11 @@ import { listPolicies } from "@/lib/insurance-service";
 import { AssetSuggestions } from "@/components/asset/AssetSuggestions";
 import { MatterportImportButton } from "@/components/asset/MatterportImportButton";
 import { listAssetSuggestions } from "@/lib/ai/asset-suggestions";
+import { AddKitchenEquipmentButton } from "@/components/kitchen/AddKitchenEquipmentButton";
+import { KITCHEN_ZONES, findKitchenEquipment } from "@/lib/restaurant-kitchen";
+import { listExpiries } from "@/lib/expiry-service";
+import { pinUrl } from "@/lib/asset-location-service";
+import { StoreExpirationsPanel } from "@/components/expiry/StoreExpirationsPanel";
 
 async function loadProperty(propertyId: string, ctx: Awaited<ReturnType<typeof getSessionContext>>) {
   if (!ctx) return null;
@@ -121,7 +128,7 @@ async function TabContent({
   const canViewAI = ctx.permissions.includes("canViewAI");
   switch (tab) {
     case "assets":
-      return <AssetsTab propertyId={propertyId} ctx={ctx} />;
+      return <AssetsTab propertyId={propertyId} canManageAssets={can(ctx, "canManageAssets")} ctx={ctx} />;
     case "issues":
       return <IssuesTab propertyId={propertyId} />;
     case "assessments":
@@ -210,8 +217,12 @@ async function OverviewTabLoader({ propertyId, ctx }: { propertyId: string; ctx:
   );
 }
 
-async function AssetsTab({ propertyId, ctx }: { propertyId: string; ctx: SessionContext }) {
-  const assets = await prisma.asset.findMany({ where: { propertyId }, orderBy: { healthScore: "asc" } });
+async function AssetsTab({ propertyId, canManageAssets, ctx }: { propertyId: string; canManageAssets: boolean; ctx: SessionContext }) {
+  const assets = await prisma.asset.findMany({
+    where: { propertyId },
+    orderBy: { healthScore: "asc" },
+    include: { area: { select: { name: true } } },
+  });
   // The AI inventory tools belong to the people who may add assets.
   const canSuggest = can(ctx, "canManageAssets");
   const [suggestions, photos] = canSuggest
@@ -254,51 +265,83 @@ async function AssetsTab({ propertyId, ctx }: { propertyId: string; ctx: Session
       </CardBody>
     </Card>
   ) : null;
+  const hasKitchen = assets.some((a) => findKitchenEquipment(a.assetType));
+  const kitchenAction = canManageAssets ? <AddKitchenEquipmentButton propertyId={propertyId} hasKitchen={hasKitchen} /> : null;
+
   if (assets.length === 0) {
     return (
-      <>
+      <div className="space-y-3">
         {suggester}
         <EmptyState title="No assets recorded yet" description="Add assets to start tracking condition, cost, and history for this property." />
-      </>
+        {kitchenAction ? (
+          <div className="flex flex-wrap items-center gap-3">
+            {kitchenAction}
+            <span className="text-xs text-muted">For a restaurant: lists every piece of kitchen equipment, zone by zone.</span>
+          </div>
+        ) : null}
+      </div>
     );
   }
+
+  // Kitchen zones first, in walk-through order; then any other area; then
+  // assets with no area at all.
+  const zoneOrder = new Map(KITCHEN_ZONES.map((z, i) => [z.name, i]));
+  const groups = new Map<string, typeof assets>();
+  for (const a of assets) {
+    const key = a.area?.name ?? "";
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  const groupNames = [...groups.keys()].sort((x, y) => {
+    const rank = (n: string) => (n === "" ? Number.MAX_SAFE_INTEGER : (zoneOrder.get(n) ?? KITCHEN_ZONES.length));
+    return rank(x) - rank(y) || x.localeCompare(y);
+  });
+  const showGroups = groupNames.length > 1 || groupNames[0] !== "";
+
   return (
-    <>
+    <div className="space-y-3">
       {suggester}
-      <Card>
-        <CardBody className="p-0">
-          <table className="w-full text-sm">
-            <thead className="border-b border-border text-left text-xs uppercase tracking-wide text-muted">
-              <tr>
-                <th className="px-5 py-2.5 font-medium">Asset</th>
-                <th className="px-3 py-2.5 font-medium">Type</th>
-                <th className="px-3 py-2.5 font-medium">Criticality</th>
-                <th className="px-3 py-2.5 font-medium">Condition</th>
-                <th className="px-3 py-2.5 font-medium">Health</th>
-                <th className="px-5 py-2.5 text-right font-medium">Replacement Cost</th>
-              </tr>
-            </thead>
-            <tbody>
-              {assets.map((a) => (
-                <tr key={a.id} className="border-b border-border last:border-0 hover:bg-zinc-50">
-                  <td className="px-5 py-3">
-                    <Link href={`/assets/${a.id}`} className="font-medium text-foreground hover:text-brand">
-                      {a.name}
-                    </Link>
-                    {a.serialNumber ? <p className="text-xs text-muted">SN: {a.serialNumber}</p> : null}
-                  </td>
-                  <td className="px-3 py-3 text-muted">{a.assetType}</td>
-                  <td className="px-3 py-3 tabular-nums">{a.criticalityScore}</td>
-                  <td className="px-3 py-3 tabular-nums">{a.conditionScore ?? "—"}</td>
-                  <td className="px-3 py-3 tabular-nums">{a.healthScore ?? "—"}</td>
-                  <td className="px-5 py-3 text-right tabular-nums">{a.replacementCost ? formatCents(a.replacementCost) : "—"}</td>
+      {kitchenAction ? <div className="flex justify-end">{kitchenAction}</div> : null}
+      {groupNames.map((groupName) => (
+        <Card key={groupName || "none"}>
+          {showGroups ? <CardHeader title={groupName || "No area"} subtitle={`${groups.get(groupName)!.length} assets`} /> : null}
+          <CardBody className="p-0">
+            <table className="w-full text-sm">
+              <thead className="border-b border-border text-left text-xs uppercase tracking-wide text-muted">
+                <tr>
+                  <th className="px-5 py-2.5 font-medium">Asset</th>
+                  <th className="px-3 py-2.5 font-medium">Type</th>
+                  <th className="px-3 py-2.5 font-medium">Criticality</th>
+                  <th className="px-3 py-2.5 font-medium">Condition</th>
+                  <th className="px-3 py-2.5 font-medium">Health</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Replacement Cost</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </CardBody>
-      </Card>
-    </>
+              </thead>
+              <tbody>
+                {groups.get(groupName)!.map((a) => {
+                  const kitchen = findKitchenEquipment(a.assetType);
+                  return (
+                    <tr key={a.id} className="border-b border-border last:border-0 hover:bg-zinc-50">
+                      <td className="px-5 py-3">
+                        <Link href={`/assets/${a.id}`} className="font-medium text-foreground hover:text-brand">
+                          {a.name}
+                        </Link>
+                        {a.serialNumber ? <p className="text-xs text-muted">SN: {a.serialNumber}</p> : null}
+                        {kitchen ? <p className="text-xs text-muted">{kitchen.item.function} · {kitchen.item.checkpoints.length} checkpoints</p> : null}
+                      </td>
+                      <td className="px-3 py-3 text-muted">{a.assetType}</td>
+                      <td className="px-3 py-3 tabular-nums">{a.criticalityScore}</td>
+                      <td className="px-3 py-3 tabular-nums">{a.conditionScore ?? "—"}</td>
+                      <td className="px-3 py-3 tabular-nums">{a.healthScore ?? "—"}</td>
+                      <td className="px-5 py-3 text-right tabular-nums">{a.replacementCost ? formatCents(a.replacementCost) : "—"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </CardBody>
+        </Card>
+      ))}
+    </div>
   );
 }
 
@@ -467,6 +510,7 @@ async function SiteMapTab({
         lastCaptureAt={data.lastCaptureAt ? data.lastCaptureAt.toISOString() : null}
         totalMedia={data.totalMedia}
         layers={data.layers}
+        canAnnotate={can(ctx, "canManageProperties")}
         overlays={overlays.map((o) => ({
           id: o.id,
           kind: o.kind,
@@ -506,13 +550,26 @@ async function SiteMapTab({
 
 async function InteriorTab({ propertyId, ctx }: { propertyId: string; ctx: SessionContext }) {
   const status = await getPropertyInteriorStatus(ctx, propertyId);
+  // Expirations and pins are for people who manage or view the portfolio; a
+  // contractor's login reaches this tab only to deliver capture work.
+  const mayRead = can(ctx, "canManageAssets") || can(ctx, "canViewPortfolio");
+  const expirations = mayRead ? await listExpiries(ctx, { propertyId }) : [];
+  const embedUrl = status.link?.viewerConfig?.embedUrl ?? null;
+  const pins = (status.link?.references ?? [])
+    .filter((r) => r.asset && r.sweepId)
+    .map((r) => ({ id: r.id, label: r.label, asset: r.asset as { id: string; name: string }, url: pinUrl(embedUrl, r.sweepId as string) }));
   return (
-    <InteriorManager
-      propertyId={propertyId}
-      data={status as unknown as InteriorStatusData}
-      canManageIntegrations={can(ctx, "canManageIntegrations")}
-      canPerformCapture={can(ctx, "canPerformCapture")}
-    />
+    <div className="space-y-4">
+      <InteriorManager
+        propertyId={propertyId}
+        data={status as unknown as InteriorStatusData}
+        canManageIntegrations={can(ctx, "canManageIntegrations")}
+        canPerformCapture={can(ctx, "canPerformCapture")}
+      />
+      {mayRead && (status.link || expirations.length > 0) ? (
+        <StoreExpirationsPanel propertyId={propertyId} expirations={expirations} pins={pins} canReport />
+      ) : null}
+    </div>
   );
 }
 
@@ -557,17 +614,34 @@ async function ExteriorTab({
       take: 200,
     }),
   ]);
+  const mapLayers = droneMapLayersFor(
+    captures.map((c) => ({
+      id: c.id,
+      capturedAt: c.capturedAt,
+      createdAt: c.createdAt,
+      outputs: c.datasets.flatMap((d) => d.outputs),
+    })),
+  );
   return (
-    <ExteriorManager
-      propertyId={propertyId}
-      captures={captures as unknown as DroneCaptureData[]}
-      selectedCaptureId={selectedCaptureId}
-      markers={markers as unknown as MarkerData[]}
-      canPerformCapture={can(ctx, "canPerformCapture")}
-      canManageAssets={can(ctx, "canManageAssets")}
-      assets={assets}
-      issues={issues}
-    />
+    <div className="space-y-4">
+      {mapLayers.length > 0 ? (
+        <DroneMapViewer
+          token={process.env.NEXT_PUBLIC_MAPBOX_TOKEN || null}
+          layers={mapLayers}
+          canPrepareDeepZoom={can(ctx, "canPerformCapture")}
+        />
+      ) : null}
+      <ExteriorManager
+        propertyId={propertyId}
+        captures={captures as unknown as DroneCaptureData[]}
+        selectedCaptureId={selectedCaptureId}
+        markers={markers as unknown as MarkerData[]}
+        canPerformCapture={can(ctx, "canPerformCapture")}
+        canManageAssets={can(ctx, "canManageAssets")}
+        assets={assets}
+        issues={issues}
+      />
+    </div>
   );
 }
 
@@ -667,6 +741,12 @@ async function ReportsTab({ propertyId, propertyName }: { propertyId: string; pr
           </a>
           <a href={`/api/v1/reports/property-condition?propertyId=${propertyId}&format=csv`} className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-zinc-50">
             Property Condition Report (CSV)
+          </a>
+          <a href={`/api/v1/reports/compliance?propertyId=${propertyId}&format=pdf`} className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-zinc-50">
+            Compliance and Insurance Record (PDF)
+          </a>
+          <a href={`/api/v1/reports/compliance?propertyId=${propertyId}&format=csv`} className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-zinc-50">
+            Expiration Register (CSV)
           </a>
           <a href={`/api/v1/reports/capital-exposure?propertyId=${propertyId}&format=csv`} className="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-zinc-50">
             Capital Exposure Report (CSV)

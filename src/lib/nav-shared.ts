@@ -40,7 +40,12 @@ export type NavIconKey =
   | "storage"
   | "usage"
   | "rules"
-  | "platform";
+  | "platform"
+  | "team"
+  | "vendor"
+  | "activity"
+  | "contractor"
+  | "expiry";
 
 export interface NavItem {
   label: string;

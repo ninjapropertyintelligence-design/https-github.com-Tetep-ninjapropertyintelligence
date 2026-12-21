@@ -28,8 +28,6 @@ beforeAll(async () => {
   bob = await prisma.user.create({ data: { email: `bob-${suffix}@example.com`, name: "Bob", passwordHash: "x" } });
   for (const user of [alice, bob]) {
     await prisma.membership.create({ data: { userId: user.id, organizationId: org.id, role: Role.PORTFOLIO_ADMIN } });
-    // Capture reviewers are platform admins.
-    await prisma.user.update({ where: { id: user.id }, data: { isPlatformAdmin: true } });
   }
 });
 
@@ -97,14 +95,23 @@ describe("delivery", () => {
   });
 
   it("applies each recipient's own choice when one notification goes to several", async () => {
-    await setEmailPreferences(alice.id, [{ type: "CAPTURE_SUBMITTED", email: false }]);
-    await notifyCaptureReviewers({ organizationId: org.id, type: "CAPTURE_SUBMITTED", title: "Capture ready for review" });
+    // Capture review is the platform team's, so both reviewers here are
+    // platform admins. Other platform admins in a shared test database get
+    // the notice too; only these two are asserted on.
+    await prisma.user.updateMany({ where: { id: { in: [alice.id, bob.id] } }, data: { isPlatformAdmin: true } });
+    try {
+      await setEmailPreferences(alice.id, [{ type: "CAPTURE_SUBMITTED", email: false }]);
+      await notifyCaptureReviewers({ organizationId: org.id, type: "CAPTURE_SUBMITTED", title: "Capture ready for review" });
 
-    // Every platform admin is a reviewer, so other test files' admins may be in
-    // the same database; look only at this test's two people.
-    const mine = [alice.email, bob.email];
-    expect(sent.map((m) => m.to).filter((to) => mine.includes(to))).toEqual([bob.email]);
-    expect(await prisma.notification.count({ where: { organizationId: org.id, type: "CAPTURE_SUBMITTED", userId: { in: [alice.id, bob.id] } } })).toBe(2);
+      expect(sent.map((m) => m.to).filter((to) => to === alice.email || to === bob.email)).toEqual([bob.email]);
+      expect(
+        await prisma.notification.count({
+          where: { organizationId: org.id, type: "CAPTURE_SUBMITTED", userId: { in: [alice.id, bob.id] } },
+        }),
+      ).toBe(2);
+    } finally {
+      await prisma.user.updateMany({ where: { id: { in: [alice.id, bob.id] } }, data: { isPlatformAdmin: false } });
+    }
   });
 
   it("tells the recipient where to change it", async () => {

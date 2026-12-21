@@ -12,6 +12,8 @@ import { ReferenceDocuments } from "@/components/property/ReferenceDocuments";
 import { AnswerSheetPanel } from "@/components/assessment/AnswerSheetPanel";
 import { prisma } from "@/lib/prisma";
 import { getVocabulary } from "@/lib/tag-service";
+import { listPlanSheets } from "@/lib/overlay-service";
+import { planPinOf } from "@/lib/plan-pins";
 
 export default async function AssessmentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await getSessionContext();
@@ -20,7 +22,11 @@ export default async function AssessmentDetailPage({ params }: { params: Promise
 
   const assessment = await getAssessmentDetail(ctx, id);
   if (!assessment) notFound();
-  const [progress, tagTypes] = await Promise.all([progressFor(assessment), getVocabulary(ctx, assessment.property.id)]);
+  const [progress, tagTypes, planSheets] = await Promise.all([
+    progressFor(assessment),
+    getVocabulary(ctx, assessment.property.id),
+    listPlanSheets(ctx, assessment.property.id),
+  ]);
 
   const canWrite = mayWriteAssessment(ctx, assessment);
   const readOnly = isAssessmentLocked(assessment.status) || !canWrite;
@@ -101,6 +107,8 @@ export default async function AssessmentDetailPage({ params }: { params: Promise
           isComplete: r.isComplete,
           tagValueIds: r.tags.map((t) => t.tagValueId),
         }))}
+        planSheets={planSheets}
+        canManageSheets={hasPermission(ctx.role, "canManageProperties")}
         tagTypes={tagTypes.map((t) => ({ id: t.id, name: t.name, allowMultiple: t.allowMultiple, values: t.values }))}
         initialAnswers={assessment.answers.map((a) => ({
           id: a.id,
@@ -112,7 +120,7 @@ export default async function AssessmentDetailPage({ params }: { params: Promise
           boolValue: a.boolValue,
           conditionValue: a.conditionValue,
           selectValues: toOptions(a.selectValues),
-          files: a.evidence.map((e) => ({ id: e.id, type: e.type })),
+          files: a.evidence.map((e) => ({ id: e.id, type: e.type, planPin: planPinOf(e.metadata) })),
         }))}
         status={assessment.status}
         readOnly={readOnly}

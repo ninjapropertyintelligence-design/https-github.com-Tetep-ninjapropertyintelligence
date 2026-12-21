@@ -218,6 +218,8 @@ enum NotificationType {
   REPAIR_VERIFIED
   REPAIR_SENT_BACK
   INSURANCE_RENEWAL_DUE
+  EXPIRY_UPCOMING
+  EXPIRY_OVERDUE
 }
 
 /// Which side of a repair a photo shows. Null for evidence that is not
@@ -422,6 +424,7 @@ model User {
   collectedItems         CollectionItem[]         @relation("CollectionItemAddedBy")
   createdEmbeds          SpatialEmbed[]           @relation("SpatialEmbedCreatedBy")
   createdInsurancePolicies InsurancePolicy[]      @relation("InsurancePolicyCreatedBy")
+  createdAnnotations     SiteAnnotation[]         @relation("SiteAnnotationCreatedBy")
   flaggedEvidence        Evidence[]               @relation("EvidenceFlaggedBy")
   evidenceComments       EvidenceComment[]
   createdProjects        Project[]                @relation("ProjectCreatedBy")
@@ -577,6 +580,7 @@ model Organization {
   memberships          Membership[]
   portfolios           Portfolio[]
   properties           Property[]
+  expiryItems           ExpiryItem[]
   issues               Issue[]
   assessmentTemplates  AssessmentTemplate[]
   evidence             Evidence[]
@@ -617,6 +621,7 @@ model Organization {
   spatialEmbeds        SpatialEmbed[]
   insurancePolicies    InsurancePolicy[]
   assetSuggestions     AssetSuggestion[]
+  siteAnnotations      SiteAnnotation[]
   tagTypes             TagType[]
   tagValues            TagValue[]
 
@@ -714,7 +719,10 @@ model Property {
   spatialEmbeds   SpatialEmbed[]
   insurancePolicies InsurancePolicy[]
   assetSuggestions  AssetSuggestion[]
+  siteAnnotations SiteAnnotation[]
   tagValues       TagValue[]
+  vendors         VendorProperty[]
+  expiryItems     ExpiryItem[]
 
   /**
    * Derived geography for spatial queries (§11). Prisma has no geography
@@ -828,6 +836,9 @@ model Asset {
   replacementCost    Int? // cents
   repairCostLifetime Int  @default(0) // cents
 
+  /// The contractor who services this asset: who to call when it breaks.
+  serviceVendorId String?
+
   status           AssetStatus      @default(ACTIVE)
   validationStatus ValidationStatus @default(AUTO_CALCULATED)
 
@@ -841,6 +852,7 @@ model Asset {
   floor    Floor?          @relation(fields: [floorId], references: [id], onDelete: SetNull)
   area     Area?           @relation(fields: [areaId], references: [id], onDelete: SetNull)
   system   BuildingSystem? @relation(fields: [systemId], references: [id], onDelete: SetNull)
+  serviceVendor Vendor?    @relation("AssetServiceVendor", fields: [serviceVendorId], references: [id], onDelete: SetNull)
 
   conditionHistory     AssetConditionHistory[]
   issues               Issue[]
@@ -853,6 +865,7 @@ model Asset {
   aiFindings           AIFinding[]
   analysisJobs         PhotoAnalysisJob[]
   suggestedFrom        AssetSuggestion?
+  expiryItems          ExpiryItem[]
 
   @@unique([organizationId, customerAssetId])
   @@index([organizationId])
@@ -860,6 +873,7 @@ model Asset {
   @@index([buildingId])
   @@index([assetType])
   @@index([criticalityScore])
+  @@index([serviceVendorId])
 }
 
 // Append-only condition history. Never overwritten.
@@ -1006,13 +1020,25 @@ model IssueComment {
   @@index([issueId])
 }
 
+/// A contractor or service company the organization calls: the refrigeration
+/// tech, the hood cleaner, the plumber. Also the record a vendor user's
+/// membership points at, and the company a capture job is issued to.
 model Vendor {
   id             String   @id @default(cuid())
   organizationId String
   name           String
   trade          String?
+  /// The person to ask for.
+  contactName    String?
   contactEmail   String?
   contactPhone   String?
+  /// The after-hours or 24/7 line, when it differs from the main number. A
+  /// walk-in that dies on a Saturday night is why this exists.
+  emergencyPhone String?
+  notes          String?
+  /// Serves every property in the organization, so it is offered at each one
+  /// without being added store by store.
+  servesAllProperties Boolean @default(false)
   /// The platform-level company this is a customer's copy of, when the
   /// platform team registered it once and assigned it to several customers.
   /// Null for a vendor a customer added for itself.
@@ -1020,11 +1046,14 @@ model Vendor {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  company     VendorCompany? @relation(fields: [companyId], references: [id], onDelete: SetNull)
-  issues      Issue[]
-  memberships Membership[]
-  captureJobs CaptureJob[]
-  invitations Invitation[]
+  company       VendorCompany? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  issues        Issue[]
+  memberships   Membership[]
+  captureJobs   CaptureJob[]
+  invitations   Invitation[]
+  connections   VendorConnection[]
+  properties    VendorProperty[]
+  serviceAssets Asset[]          @relation("AssetServiceVendor")
 
   @@unique([organizationId, companyId])
   @@index([organizationId])
@@ -1047,6 +1076,117 @@ model VendorCompany {
   updatedAt    DateTime @updatedAt
 
   vendors Vendor[]
+}
+
+/// A property a contractor serves, for a contractor that does not serve them all.
+model VendorProperty {
+  vendorId   String
+  propertyId String
+  createdAt  DateTime @default(now())
+
+  vendor   Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@id([vendorId, propertyId])
+  @@index([propertyId])
+}
+
+enum ExpirySource {
+  MANUAL
+  /// Read from a photo of the tag or certificate.
+  AI_PHOTO
+}
+
+enum ExpiryStatus {
+  ACTIVE
+  /// Replaced by a newer record, or renewed in place.
+  RENEWED
+  /// No longer applies (the equipment was removed, the permit was dropped).
+  DISMISSED
+}
+
+/// Something that runs out: a fire extinguisher inspection tag, a hood
+/// suppression certificate, a health permit, a backflow test. Counted down
+/// daily; the people responsible for the store are told as it nears.
+model ExpiryItem {
+  id              String       @id @default(cuid())
+  organizationId  String
+  propertyId      String
+  /// The equipment it is on, when it is on a piece of equipment.
+  assetId         String?
+  /// What kind of thing it is, as a person would say it: "Fire extinguisher
+  /// inspection". Free text, with a catalog of common ones offered.
+  kind            String
+  /// Which one, when there are several: "By the back door".
+  label           String?
+  /// A calendar date, not a moment: it runs out on this day.
+  expiresAt       DateTime     @db.Date
+  lastInspectedAt DateTime?    @db.Date
+  /// The company named on the tag.
+  servicedBy      String?
+  notes           String?
+
+  source      ExpirySource @default(MANUAL)
+  /// The photo it was read from.
+  evidenceId  String?
+  /// 0-1, the model's own confidence in the date it read. Null for typed ones.
+  confidence  Float?
+  /// A date read by a model that nobody has looked at yet. Reminders go out
+  /// regardless; the email says to check it.
+  needsReview Boolean      @default(false)
+  status      ExpiryStatus @default(ACTIVE)
+
+  /// Also email the contractor that services the equipment. Off unless
+  /// someone turns it on: it writes to a third party.
+  notifyContractor Boolean @default(false)
+
+  /// The tightest countdown reminder already sent for this expiry date, in
+  /// days (30 means the 30-day notice has gone). Null when none has. Reset
+  /// when the date changes.
+  lastReminderDays    Int?
+  lastOverdueNoticeAt DateTime?
+
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  asset        Asset?       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  evidence     Evidence?    @relation(fields: [evidenceId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, expiresAt])
+  @@index([propertyId])
+  @@index([assetId])
+}
+
+enum VendorConnectionProvider {
+  DRONEDEPLOY
+  MATTERPORT
+}
+
+/// A vendor company's own account with a capture provider, so its people can
+/// pick a flight or a scan from it on a job instead of downloading and
+/// re-uploading. One per vendor and provider.
+model VendorConnection {
+  id           String                   @id @default(cuid())
+  vendorId     String
+  provider     VendorConnectionProvider
+  /// AES-256-GCM, see lib/integrations/crypto.ts. Never returned to a client.
+  /// DroneDeploy: the API key. Matterport: JSON {tokenId, tokenSecret}.
+  secretEnc    String
+  /// The account name the provider reported when the credentials were checked.
+  accountLabel String?
+  status       String                   @default("CONNECTED") // CONNECTED | ERROR
+  errorMessage String?
+  connectedById String?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  vendor             Vendor              @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  droneDeployImports DroneDeployImport[]
+
+  @@unique([vendorId, provider])
 }
 
 // ---------------------------------------------------------------------------
@@ -1154,6 +1294,8 @@ enum SpatialEmbedKind {
   POINT_CLOUD
   /// A BIM model viewer, e.g. Autodesk's. Opens in its own tab.
   BIM
+  /// A hosted video (YouTube, Vimeo or any https player link).
+  VIDEO
   OTHER
 }
 
@@ -1282,6 +1424,42 @@ model InsurancePolicy {
 
   @@index([propertyId])
   @@index([organizationId, renewalDate])
+}
+
+// Points and areas of interest
+// ---------------------------------------------------------------------------
+
+enum SiteAnnotationKind {
+  /// A labelled pin: "roof hatch", "gas shut-off".
+  POINT
+  /// A labelled polygon: "staging area", "re-roofed 2024".
+  AREA
+}
+
+/// Something a person marked on the site map. Drawn by hand, so unlike
+/// captured media its position is a person's statement, not a GPS reading.
+model SiteAnnotation {
+  id             String             @id @default(cuid())
+  organizationId String
+  propertyId     String
+  kind           SiteAnnotationKind
+  title          String
+  description    String?
+  color          String             @default("#16a34a")
+  /// The pin, for a POINT.
+  latitude       Float?
+  longitude      Float?
+  /// The ring for an AREA: [[longitude, latitude], ...], not closed.
+  polygon        Json?
+  createdById    String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("SiteAnnotationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([propertyId])
 }
 
 // ---------------------------------------------------------------------------
@@ -1709,6 +1887,7 @@ model Evidence {
   aiFindings           AIFinding[]
   assetSuggestions     AssetSuggestion[]
   analysisJob          PhotoAnalysisJob?
+  expiryItems        ExpiryItem[]
   exteriorMarkers      ExteriorMarker[]
   collectionItems      CollectionItem[]
   tags                 EvidenceTag[]
@@ -2058,16 +2237,21 @@ model DroneDeployImport {
   matchDistanceMeters Float?
   captureId      String?                 @unique
   errorMessage   String?
+  /// Set when a vendor picked this map from its own DroneDeploy account for a
+  /// capture job: the import runs on the vendor's key, not the customer's.
+  vendorConnectionId String?
   createdAt      DateTime                @default(now())
   updatedAt      DateTime                @updatedAt
 
-  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  property     Property?                 @relation(fields: [propertyId], references: [id], onDelete: SetNull)
-  capture      DroneCapture?             @relation(fields: [captureId], references: [id], onDelete: SetNull)
-  exports      DroneDeployExportImport[]
+  organization     Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property         Property?                 @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  capture          DroneCapture?             @relation(fields: [captureId], references: [id], onDelete: SetNull)
+  vendorConnection VendorConnection?         @relation(fields: [vendorConnectionId], references: [id], onDelete: SetNull)
+  exports          DroneDeployExportImport[]
 
   @@unique([organizationId, externalPlanId])
   @@index([organizationId, status])
+  @@index([vendorConnectionId, status])
 }
 
 enum DroneDeployExportStatus {

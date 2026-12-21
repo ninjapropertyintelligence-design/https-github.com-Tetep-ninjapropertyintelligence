@@ -47,24 +47,32 @@ async function membershipsToNotifyForProperty(propertyId: string) {
   return { organizationId: property.organizationId, userIds: [...userIds] };
 }
 
+/**
+ * Returns how many people it was delivered to. Zero means nobody is
+ * responsible for the property, which a caller that must not lose the notice
+ * (an expiry reminder) needs to know, and one that does not can ignore.
+ */
 export async function notifyPropertyStakeholders(params: {
   propertyId: string;
   type: NotificationType;
   title: string;
   body?: string;
   link?: string;
-}) {
+}): Promise<number> {
   const result = await membershipsToNotifyForProperty(params.propertyId);
-  if (!result || result.userIds.length === 0) return;
+  if (!result || result.userIds.length === 0) return 0;
   await deliver(result.organizationId, result.userIds, params);
+  return result.userIds.length;
 }
 
 /**
- * Tells the people who can act on a capture submission — the platform admins
- * who approve vendor work — and nobody else. A customer's own members cannot
- * accept the work and cannot yet see it, so "ready for review" gains them
- * nothing. The in-app copy is filed under the customer the work is for; the
- * platform console's approvals queue is where a platform admin finds it all.
+ * Tells the people who can act on a capture submission — the platform team,
+ * which approves vendor work before the customer sees it — and nobody else.
+ * A property stakeholder who cannot accept the work, and cannot yet see it,
+ * gains nothing from "ready for review".
+ *
+ * Filed under the customer's organization, the one the work belongs to; the
+ * notification list is read by user, so it reaches the operator regardless.
  */
 export async function notifyCaptureReviewers(params: {
   organizationId: string;
