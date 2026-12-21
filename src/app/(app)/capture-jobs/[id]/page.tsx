@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { can, getSessionContext } from "@/lib/session-context";
+import { can, canReviewCaptures, getSessionContext } from "@/lib/session-context";
 import { getCaptureJob, outstandingDeliverables } from "@/lib/capture-job-service";
 import { ApiError } from "@/lib/api-error";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
@@ -117,7 +117,7 @@ export default async function CaptureJobDetailPage({ params }: { params: Promise
     : false;
   const canPlacePins =
     !isVendor && can(ctx, "canManageProperties") && job.status !== "ACCEPTED" && job.status !== "CANCELLED";
-  const canReview = can(ctx, "canReviewCaptures");
+  const canReview = canReviewCaptures(ctx);
 
   return (
     <div className="space-y-5">

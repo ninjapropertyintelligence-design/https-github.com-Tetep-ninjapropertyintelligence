@@ -61,6 +61,20 @@ if (migrateOptedIn) {
     console.error("[migrate-on-build] Migration failed; failing the build.");
     process.exit(1);
   }
+  // Platform configuration (feature flags, default scoring weights,
+  // subscription plans) is real data the app cannot run without, so it is
+  // written whenever migrations are. It is idempotent, and it is NOT the demo
+  // seed: no organization, no users.
+  console.log("[migrate-on-build] Writing platform reference data...");
+  try {
+    execFileSync("npx", ["tsx", "scripts/seed-reference.ts"], {
+      stdio: "inherit",
+      env: { ...process.env, DATABASE_URL: url },
+    });
+  } catch {
+    console.error("[migrate-on-build] Writing reference data failed; failing the build.");
+    process.exit(1);
+  }
 } else {
   console.log("[migrate-on-build] RUN_MIGRATIONS is not 1 — skipping migrations.");
 }

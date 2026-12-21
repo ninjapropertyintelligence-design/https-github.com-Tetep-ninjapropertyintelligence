@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { can, getSessionContext } from "@/lib/session-context";
+import { prisma } from "@/lib/prisma";
+import { propertyScopeWhere } from "@/lib/session-context";
+import { NewCaptureJobForm } from "@/components/capture/NewCaptureJobForm";
 import { listCaptureJobs } from "@/lib/capture-job-service";
 import { Card, CardBody } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -19,6 +22,21 @@ export default async function CaptureJobsPage() {
   if (!ctx.organizationId || !can(ctx, "canPerformCapture")) redirect("/dashboard");
 
   const jobs = await listCaptureJobs(ctx);
+  const canAssign = can(ctx, "canManageProperties");
+  const [vendors, properties] = canAssign
+    ? await Promise.all([
+        prisma.vendor.findMany({
+          where: { organizationId: ctx.organizationId },
+          orderBy: { name: "asc" },
+          select: { id: true, name: true },
+        }),
+        prisma.property.findMany({
+          where: propertyScopeWhere(ctx),
+          orderBy: { name: "asc" },
+          select: { id: true, name: true, city: true },
+        }),
+      ])
+    : [[], []];
 
   return (
     <div className="space-y-5">
@@ -28,6 +46,8 @@ export default async function CaptureJobsPage() {
           Sites a capture vendor has been sent to, what each one owes, and whether it has been delivered.
         </p>
       </div>
+
+      {canAssign ? <NewCaptureJobForm vendors={vendors} properties={properties} /> : null}
 
       {jobs.length === 0 ? (
         <EmptyState

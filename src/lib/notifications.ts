@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { NotificationType, Role } from "@/generated/prisma/client";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, isOrgWideRole } from "@/lib/permissions";
 import { appBaseUrl, sendEmail } from "@/lib/email";
 import { notificationEmail } from "@/lib/email-templates";
 import { usersWithEmailOff } from "@/lib/notification-preferences";
@@ -60,9 +60,11 @@ export async function notifyPropertyStakeholders(params: {
 }
 
 /**
- * Tells the people who can act on a capture submission — the organization's
- * reviewers — and nobody else. A property stakeholder who cannot accept the
- * work, and cannot yet see it, gains nothing from "ready for review".
+ * Tells the people who can act on a capture submission — the platform admins
+ * who approve vendor work — and nobody else. A customer's own members cannot
+ * accept the work and cannot yet see it, so "ready for review" gains them
+ * nothing. The in-app copy is filed under the customer the work is for; the
+ * platform console's approvals queue is where a platform admin finds it all.
  */
 export async function notifyCaptureReviewers(params: {
   organizationId: string;
@@ -71,13 +73,35 @@ export async function notifyCaptureReviewers(params: {
   body?: string;
   link?: string;
 }) {
-  const reviewerRoles = Object.values(Role).filter((role) => hasPermission(role, "canReviewCaptures"));
-  const reviewers = await prisma.membership.findMany({
-    where: { organizationId: params.organizationId, role: { in: reviewerRoles } },
-    select: { userId: true },
+  const reviewers = await prisma.user.findMany({
+    where: { isPlatformAdmin: true, isActive: true },
+    select: { id: true },
   });
   if (reviewers.length === 0) return;
-  await deliver(params.organizationId, reviewers.map((m) => m.userId), params);
+  await deliver(params.organizationId, reviewers.map((u) => u.id), params);
+}
+
+/**
+ * Tells the people who may see an organization's insurance details — and
+ * nobody else. Insurance is owner-level information, so a property
+ * stakeholder such as a facilities manager is never told about a renewal.
+ * Only organization-wide roles are included: they are in scope for every
+ * property, so the property needs no separate check.
+ */
+export async function notifyInsuranceManagers(params: {
+  organizationId: string;
+  type: NotificationType;
+  title: string;
+  body?: string;
+  link?: string;
+}) {
+  const roles = Object.values(Role).filter((role) => hasPermission(role, "canManageInsurance") && isOrgWideRole(role));
+  const managers = await prisma.membership.findMany({
+    where: { organizationId: params.organizationId, role: { in: roles } },
+    select: { userId: true },
+  });
+  if (managers.length === 0) return;
+  await deliver(params.organizationId, managers.map((m) => m.userId), params);
 }
 
 export async function notifyUser(params: {

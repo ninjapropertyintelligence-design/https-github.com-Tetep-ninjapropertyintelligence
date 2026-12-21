@@ -9,10 +9,31 @@ import { formatRelativeTime } from "@/lib/format";
 
 export interface IntegrationsOverview {
   aiProvider: { name: string; configured: boolean };
-  matterportConnections: Array<{ id: string; status: string; errorMessage: string | null; lastSyncedAt: string | null; organization: { name: string } }>;
-  failedCaptures: Array<{ id: string; notes: string | null; updatedAt: string; property: { name: string } }>;
-  failedProcessingJobs: Array<{ id: string; errorMessage: string | null; updatedAt: string; dataset: { capture: { property: { name: string } } } }>;
-  failedDocuments: Array<{ id: string; title: string; indexError: string | null; property: { name: string } | null }>;
+  matterportConnections: Array<{
+    id: string;
+    status: string;
+    errorMessage: string | null;
+    lastSyncedAt: string | null;
+    organization: { name: string };
+  }>;
+  failedCaptures: Array<{
+    id: string;
+    notes: string | null;
+    updatedAt: string;
+    property: { name: string };
+  }>;
+  failedProcessingJobs: Array<{
+    id: string;
+    errorMessage: string | null;
+    updatedAt: string;
+    dataset: { capture: { property: { name: string } } };
+  }>;
+  failedDocuments: Array<{
+    id: string;
+    title: string;
+    indexError: string | null;
+    property: { name: string } | null;
+  }>;
 }
 
 export function IntegrationsPanel({ data }: { data: IntegrationsOverview }) {
@@ -32,11 +53,18 @@ export function IntegrationsPanel({ data }: { data: IntegrationsOverview }) {
         <CardHeader title="AI Provider" />
         <CardBody className="text-sm">
           <p>
-            <span className="text-muted">Selected provider:</span> <span className="font-medium">{data.aiProvider.name}</span>
+            <span className="text-muted">Selected provider:</span>{" "}
+            <span className="font-medium">{data.aiProvider.name}</span>
           </p>
           <p>
             <span className="text-muted">Status:</span>{" "}
-            <span className={data.aiProvider.configured ? "font-medium text-[var(--band-good)]" : "font-medium text-muted"}>
+            <span
+              className={
+                data.aiProvider.configured
+                  ? "font-medium text-[var(--band-good)]"
+                  : "font-medium text-muted"
+              }
+            >
               {data.aiProvider.configured ? "Configured" : "Not configured"}
             </span>
           </p>
@@ -53,17 +81,30 @@ export function IntegrationsPanel({ data }: { data: IntegrationsOverview }) {
           ) : (
             <ul>
               {data.matterportConnections.map((c) => (
-                <li key={c.id} className="flex items-center justify-between border-b border-border px-5 py-3 text-sm last:border-0">
+                <li
+                  key={c.id}
+                  className="flex items-center justify-between border-b border-border px-5 py-3 text-sm last:border-0"
+                >
                   <div>
-                    <p className="font-medium text-foreground">{c.organization.name}</p>
+                    <p className="font-medium text-foreground">
+                      {c.organization.name}
+                    </p>
                     <p className="text-xs text-muted">
                       {c.status}
-                      {c.lastSyncedAt ? ` · synced ${formatRelativeTime(c.lastSyncedAt)}` : ""}
+                      {c.lastSyncedAt
+                        ? ` · synced ${formatRelativeTime(c.lastSyncedAt)}`
+                        : ""}
                       {c.errorMessage ? ` · ${c.errorMessage}` : ""}
                     </p>
                   </div>
                   {c.status === "ERROR" ? (
-                    <Button variant="secondary" onClick={() => retry(c.id, `/api/v1/admin/matterport/${c.id}/retry`)} disabled={busy === c.id}>
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        retry(c.id, `/api/v1/admin/matterport/${c.id}/retry`)
+                      }
+                      disabled={busy === c.id}
+                    >
                       {busy === c.id ? "Retrying..." : "Retry"}
                     </Button>
                   ) : null}
@@ -84,12 +125,25 @@ export function IntegrationsPanel({ data }: { data: IntegrationsOverview }) {
           ) : (
             <ul>
               {data.failedCaptures.map((c) => (
-                <li key={c.id} className="flex items-center justify-between border-b border-border px-5 py-3 text-sm last:border-0">
+                <li
+                  key={c.id}
+                  className="flex items-center justify-between border-b border-border px-5 py-3 text-sm last:border-0"
+                >
                   <div>
-                    <p className="font-medium text-foreground">{c.property.name}</p>
-                    <p className="text-xs text-muted">{c.notes ?? "No error detail"}</p>
+                    <p className="font-medium text-foreground">
+                      {c.property.name}
+                    </p>
+                    <p className="text-xs text-muted">
+                      {c.notes ?? "No error detail"}
+                    </p>
                   </div>
-                  <Button variant="secondary" onClick={() => retry(c.id, `/api/v1/admin/drone-captures/${c.id}/retry`)} disabled={busy === c.id}>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      retry(c.id, `/api/v1/admin/drone-captures/${c.id}/retry`)
+                    }
+                    disabled={busy === c.id}
+                  >
                     {busy === c.id ? "Retrying..." : "Retry"}
                   </Button>
                 </li>
@@ -109,14 +163,24 @@ export function IntegrationsPanel({ data }: { data: IntegrationsOverview }) {
           ) : (
             <ul>
               {data.failedDocuments.map((d) => (
-                <li key={d.id} className="flex items-center justify-between border-b border-border px-5 py-3 text-sm last:border-0">
+                <li
+                  key={d.id}
+                  className="flex items-center justify-between border-b border-border px-5 py-3 text-sm last:border-0"
+                >
                   <div>
                     <p className="font-medium text-foreground">{d.title}</p>
                     <p className="text-xs text-muted">
-                      {d.property?.name ?? "—"} · {d.indexError ?? "Unknown error"}
+                      {d.property?.name ?? "—"} ·{" "}
+                      {d.indexError ?? "Unknown error"}
                     </p>
                   </div>
-                  <Button variant="secondary" onClick={() => retry(d.id, `/api/v1/admin/documents/${d.id}/reindex`)} disabled={busy === d.id}>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      retry(d.id, `/api/v1/admin/documents/${d.id}/reindex`)
+                    }
+                    disabled={busy === d.id}
+                  >
                     {busy === d.id ? "Reindexing..." : "Reindex"}
                   </Button>
                 </li>

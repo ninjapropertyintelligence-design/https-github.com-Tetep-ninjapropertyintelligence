@@ -15,7 +15,7 @@ export interface NotificationTypeInfo {
   type: NotificationType;
   label: string;
   description: string;
-  group: "Capture work" | "Repairs" | "Issues" | "Assessments" | "Processing and reports" | "Team";
+  group: "Capture work" | "Insurance" | "Repairs" | "Issues" | "Assessments" | "Processing and reports" | "Team";
 }
 
 /** Every notification type, in the order the settings page shows them. */
@@ -55,6 +55,12 @@ export const NOTIFICATION_CATALOG: NotificationTypeInfo[] = [
     label: "Repair sent back",
     description: "A repair you did was sent back, with what still needs fixing.",
     group: "Repairs",
+  },
+  {
+    type: "INSURANCE_RENEWAL_DUE",
+    label: "Insurance renewal coming up",
+    description: "A property's insurance renews within 90 days, so its audit report should be prepared.",
+    group: "Insurance",
   },
   {
     type: "ISSUE_CRITICAL",

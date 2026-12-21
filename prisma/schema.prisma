@@ -217,6 +217,7 @@ enum NotificationType {
   REPAIR_SUBMITTED
   REPAIR_VERIFIED
   REPAIR_SENT_BACK
+  INSURANCE_RENEWAL_DUE
 }
 
 /// Which side of a repair a photo shows. Null for evidence that is not
@@ -420,6 +421,7 @@ model User {
   collections            Collection[]             @relation("CollectionCreatedBy")
   collectedItems         CollectionItem[]         @relation("CollectionItemAddedBy")
   createdEmbeds          SpatialEmbed[]           @relation("SpatialEmbedCreatedBy")
+  createdInsurancePolicies InsurancePolicy[]      @relation("InsurancePolicyCreatedBy")
   flaggedEvidence        Evidence[]               @relation("EvidenceFlaggedBy")
   evidenceComments       EvidenceComment[]
   createdProjects        Project[]                @relation("ProjectCreatedBy")
@@ -613,6 +615,8 @@ model Organization {
   overlays             PropertyOverlay[]
   collections          Collection[]
   spatialEmbeds        SpatialEmbed[]
+  insurancePolicies    InsurancePolicy[]
+  assetSuggestions     AssetSuggestion[]
   tagTypes             TagType[]
   tagValues            TagValue[]
 
@@ -708,6 +712,8 @@ model Property {
   projects        Project[]
   overlays        PropertyOverlay[]
   spatialEmbeds   SpatialEmbed[]
+  insurancePolicies InsurancePolicy[]
+  assetSuggestions  AssetSuggestion[]
   tagValues       TagValue[]
 
   /**
@@ -846,6 +852,7 @@ model Asset {
   documentChunks       DocumentChunk[]
   aiFindings           AIFinding[]
   analysisJobs         PhotoAnalysisJob[]
+  suggestedFrom        AssetSuggestion?
 
   @@unique([organizationId, customerAssetId])
   @@index([organizationId])
@@ -1006,15 +1013,40 @@ model Vendor {
   trade          String?
   contactEmail   String?
   contactPhone   String?
+  /// The platform-level company this is a customer's copy of, when the
+  /// platform team registered it once and assigned it to several customers.
+  /// Null for a vendor a customer added for itself.
+  companyId      String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  company     VendorCompany? @relation(fields: [companyId], references: [id], onDelete: SetNull)
   issues      Issue[]
   memberships Membership[]
   captureJobs CaptureJob[]
   invitations Invitation[]
 
+  @@unique([organizationId, companyId])
   @@index([organizationId])
+  @@index([companyId])
+}
+
+/// A capture or trade company the PLATFORM works with, registered once and
+/// assigned to as many customers as needed. Assigning it to a customer creates
+/// that customer's own `Vendor` row, which is what jobs, invitations and
+/// memberships point at, so every customer-side rule keeps working per
+/// organization and one customer never sees another's vendor data.
+model VendorCompany {
+  id           String   @id @default(cuid())
+  name         String
+  trade        String?
+  contactEmail String?
+  contactPhone String?
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  vendors Vendor[]
 }
 
 // ---------------------------------------------------------------------------
@@ -1148,6 +1180,108 @@ model SpatialEmbed {
   createdBy    User?        @relation("SpatialEmbedCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([propertyId])
+}
+
+// ---------------------------------------------------------------------------
+// Asset suggestions
+// ---------------------------------------------------------------------------
+
+/// An asset the AI spotted in a photo — suggested, never yet an Asset.
+///
+/// Nothing here touches the property's assets, condition or health score. A
+/// person confirms (which creates the Asset, marked AI_HUMAN_VERIFIED, and
+/// records which photo it came from) or rejects. Same rule as AIFinding: a
+/// model's guess is not a record. Status reuses AIFindingStatus: SUGGESTED,
+/// HUMAN_VERIFIED (confirmed) or REJECTED.
+model AssetSuggestion {
+  id             String          @id @default(cuid())
+  organizationId String
+  propertyId     String
+  /// The photo it was spotted in.
+  evidenceId     String
+  name           String
+  /// Free text, like Asset.assetType: "Walk-in refrigerator".
+  assetType      String
+  /// One of the scoring categories, or "Other" for equipment none of them
+  /// covers (most kitchen equipment). Decides the building system the asset
+  /// is filed under on confirmation.
+  category       String
+  /// Where in the photo or room, e.g. "left of the cooking line".
+  location       String?
+  notes          String?
+  /// 0-1, the model's own confidence. Shown to the reviewer, never used to
+  /// auto-confirm anything.
+  confidence     Float
+  status         AIFindingStatus @default(SUGGESTED)
+  provider       String?
+  requestedById  String?
+
+  reviewedById String?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  /// The Asset created when this was confirmed. Null for suggested and rejected ones.
+  createdAssetId String? @unique
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  evidence     Evidence     @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  createdAsset Asset?       @relation(fields: [createdAssetId], references: [id], onDelete: SetNull)
+
+  @@index([propertyId, status])
+  @@index([evidenceId])
+}
+
+// ---------------------------------------------------------------------------
+// Insurance (stage 1)
+// ---------------------------------------------------------------------------
+
+enum InsurancePolicyType {
+  PROPERTY
+  GENERAL_LIABILITY
+  BUSINESS_INTERRUPTION
+  WORKERS_COMPENSATION
+  EQUIPMENT_BREAKDOWN
+  OTHER
+}
+
+/// Who insures a property, and when the policy renews.
+///
+/// Stage 1 on purpose: provider, broker, type and renewal date are what is
+/// needed to time an audit ahead of renewal and to know whom a report goes to.
+/// Policy numbers, limits, premiums and claims are deliberately NOT here —
+/// they are added only when a feature needs them, and each is more sensitive
+/// than the last. Visible only to `canManageInsurance` (Owner, Portfolio
+/// Admin), never to the wider property team.
+model InsurancePolicy {
+  id             String              @id @default(cuid())
+  organizationId String
+  propertyId     String
+  policyType     InsurancePolicyType
+  providerName   String
+  brokerName     String?
+  brokerEmail    String?
+  brokerPhone    String?
+  /// Who at the business looks after this relationship — free text, because
+  /// it is often not a platform user.
+  contactName    String?
+  /// Calendar date the policy renews. Stored as a date, not an instant, so no
+  /// timezone can move it a day.
+  renewalDate    DateTime            @db.Date
+  /// The renewal date the reminder was last sent for. When the date changes
+  /// (the policy renewed), it no longer matches and the next cycle reminds
+  /// again; until then the daily sweep stays quiet.
+  reminderSentForRenewal DateTime?   @db.Date
+  createdById    String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("InsurancePolicyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([propertyId])
+  @@index([organizationId, renewalDate])
 }
 
 // ---------------------------------------------------------------------------
@@ -1573,6 +1707,7 @@ model Evidence {
 
   conditionHistoryRefs AssetConditionHistory[]
   aiFindings           AIFinding[]
+  assetSuggestions     AssetSuggestion[]
   analysisJob          PhotoAnalysisJob?
   exteriorMarkers      ExteriorMarker[]
   collectionItems      CollectionItem[]
