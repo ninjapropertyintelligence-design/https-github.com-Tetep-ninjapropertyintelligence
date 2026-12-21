@@ -396,7 +396,7 @@ export async function executeDeletionRequest(requestId: string) {
  * here is the failure mode that matters: the row goes away, the object
  * doesn't, and nothing afterwards can find it to try again.
  */
-async function collectStorageKeys(propertyIds: string[]) {
+export async function collectStorageKeys(propertyIds: string[]) {
   const [evidence, documentVersions, droneImages, droneOutputs] = await Promise.all([
     prisma.evidence.findMany({
       where: { propertyId: { in: propertyIds } },
@@ -450,7 +450,7 @@ async function collectStorageKeys(propertyIds: string[]) {
   return { all: [...new Set(all)], derived: [...new Set(derived)] };
 }
 
-async function deleteFromObjectStorage(keys: string[]): Promise<SurfaceOutcome> {
+export async function deleteFromObjectStorage(keys: string[]): Promise<SurfaceOutcome> {
   const storage = getStorageProvider();
   const failures: string[] = [];
 
