@@ -55,6 +55,8 @@ export default defineConfig({
      * implicitly. A dev-mode e2e suite could never have caught it.
      */
     command: "npm run build && npm run start",
+    // The specs sign in with the seeded demo accounts, so the demo login panel is on here.
+    env: { NEXT_PUBLIC_SHOW_DEMO_LOGINS: "1" },
     url: "http://localhost:3000/login",
     reuseExistingServer: true,
     // Generous: this budget now covers a full production build, not just boot.
