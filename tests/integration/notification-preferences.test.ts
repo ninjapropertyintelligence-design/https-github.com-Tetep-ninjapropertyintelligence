@@ -28,6 +28,8 @@ beforeAll(async () => {
   bob = await prisma.user.create({ data: { email: `bob-${suffix}@example.com`, name: "Bob", passwordHash: "x" } });
   for (const user of [alice, bob]) {
     await prisma.membership.create({ data: { userId: user.id, organizationId: org.id, role: Role.PORTFOLIO_ADMIN } });
+    // Capture reviewers are platform admins.
+    await prisma.user.update({ where: { id: user.id }, data: { isPlatformAdmin: true } });
   }
 });
 
@@ -98,8 +100,11 @@ describe("delivery", () => {
     await setEmailPreferences(alice.id, [{ type: "CAPTURE_SUBMITTED", email: false }]);
     await notifyCaptureReviewers({ organizationId: org.id, type: "CAPTURE_SUBMITTED", title: "Capture ready for review" });
 
-    expect(sent.map((m) => m.to)).toEqual([bob.email]);
-    expect(await prisma.notification.count({ where: { organizationId: org.id, type: "CAPTURE_SUBMITTED" } })).toBe(2);
+    // Every platform admin is a reviewer, so other test files' admins may be in
+    // the same database; look only at this test's two people.
+    const mine = [alice.email, bob.email];
+    expect(sent.map((m) => m.to).filter((to) => mine.includes(to))).toEqual([bob.email]);
+    expect(await prisma.notification.count({ where: { organizationId: org.id, type: "CAPTURE_SUBMITTED", userId: { in: [alice.id, bob.id] } } })).toBe(2);
   });
 
   it("tells the recipient where to change it", async () => {

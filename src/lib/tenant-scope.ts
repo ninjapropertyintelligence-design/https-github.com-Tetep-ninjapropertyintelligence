@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { CaptureJobSiteStatus, CaptureJobStatus as JobStatus, IssueStatus, Prisma, Role } from "@/generated/prisma/client";
-import { Permission, hasPermission, isOrgWideRole } from "@/lib/permissions";
+import { Permission, isOrgWideRole } from "@/lib/permissions";
 
 /**
  * Pure tenant/scope authorization logic — no Next.js request context, no
@@ -48,6 +48,12 @@ export interface SessionContext {
    * reachable while impersonating.
    */
   impersonation: ImpersonationInfo | null;
+  /**
+   * Set when a platform admin is working inside this organization as its
+   * operator (see `operate-mode.ts`). Distinct from `impersonation`: this is
+   * read-write, and `isPlatformAdmin` stays true.
+   */
+  operatingAsAdmin?: boolean;
 }
 
 export interface ImpersonationInfo {
@@ -187,10 +193,23 @@ export function evidenceScopeWhere(ctx: SessionContext): Prisma.EvidenceWhereInp
  * The fragment has the same shape on Evidence, DroneCapture and
  * MatterportPropertyLink, so one function serves all three.
  */
+/**
+ * Whether this session may accept or send back a subcontractor's capture work,
+ * and see it before it is accepted.
+ *
+ * Only the platform team: a platform admin, including while working inside a
+ * customer's organization. Not an Owner or Portfolio Admin — they see vendor
+ * work once it has been approved. `isPlatformAdmin` is false for an
+ * impersonating support session, so that read-only view sees only approved work.
+ */
+export function canReviewCaptures(ctx: SessionContext): boolean {
+  return ctx.isPlatformAdmin;
+}
+
 export function captureReviewWhere(
   ctx: SessionContext,
 ): Prisma.EvidenceWhereInput & Prisma.DroneCaptureWhereInput & Prisma.MatterportPropertyLinkWhereInput {
-  if (ctx.role === Role.VENDOR || hasPermission(ctx.role, "canReviewCaptures")) return {};
+  if (ctx.role === Role.VENDOR || canReviewCaptures(ctx)) return {};
   return {
     OR: [{ captureJobSiteId: null }, { captureJobSite: { status: CaptureJobSiteStatus.ACCEPTED } }],
   };

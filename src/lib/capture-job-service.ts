@@ -9,8 +9,7 @@ import {
   NotificationType,
   Role,
 } from "@/generated/prisma/client";
-import { propertyScopeWhere, type SessionContext } from "@/lib/tenant-scope";
-import { hasPermission } from "@/lib/permissions";
+import { canReviewCaptures, propertyScopeWhere, type SessionContext } from "@/lib/tenant-scope";
 import { recordAssetConditionChange } from "@/lib/asset-condition";
 import { createDroneCapture, createDroneDataset } from "@/lib/drone-service";
 import { emitEvent, EVENT_TYPES } from "@/lib/events";
@@ -547,10 +546,10 @@ export async function reviewCaptureSite(
 ) {
   if (ctx.role === Role.VENDOR) throw new ApiError(403, "A vendor cannot review its own submission");
   // Acceptance publishes the vendor's work to everyone on the property (see
-  // `captureReviewWhere`), so it is an admin decision, not something any
-  // member who can open the job may do.
-  if (!hasPermission(ctx.role, "canReviewCaptures")) {
-    throw new ApiError(403, "Only an organization admin can accept or send back capture work");
+  // `captureReviewWhere`), so it is the platform team's decision, not
+  // something any customer member who can open the job may do.
+  if (!canReviewCaptures(ctx)) {
+    throw new ApiError(403, "Only the platform team can accept or send back capture work");
   }
   const { job, site } = await siteForAction(ctx, jobId, siteId);
   if (site.status !== CaptureJobSiteStatus.SUBMITTED) {

@@ -44,12 +44,17 @@ let untouchedSite: { id: string };
 let assetA: { id: string };
 let assetOnOtherSite: { id: string };
 
+/**
+ * The platform operator working inside the customer: orders the jobs and
+ * approves what the vendors deliver. Customer roles cannot approve — see the
+ * contexts below that switch `isPlatformAdmin` off.
+ */
 function staffCtx(): SessionContext {
   return {
     userId: staff.id,
     userName: "CJ Staff",
     userEmail: `staff-${suffix}@example.com`,
-    isPlatformAdmin: false,
+    isPlatformAdmin: true,
     organizationId: org.id,
     organizationName: "CJ Org",
     membershipId: "irrelevant",
@@ -67,6 +72,7 @@ function staffCtx(): SessionContext {
 function vendorCtx(): SessionContext {
   return {
     ...staffCtx(),
+    isPlatformAdmin: false,
     userId: vendorUser.id,
     userName: "CJ Vendor",
     role: Role.VENDOR,
@@ -95,7 +101,7 @@ beforeAll(async () => {
     data: { organizationId: org.id, name: `Capture Co ${suffix}`, trade: "Capture" },
   });
   staff = await prisma.user.create({
-    data: { email: `staff-${suffix}@example.com`, passwordHash: "x", name: "Staff" },
+    data: { email: `staff-${suffix}@example.com`, passwordHash: "x", name: "Staff", isPlatformAdmin: true },
   });
   vendorUser = await prisma.user.create({
     data: { email: `vendor-${suffix}@example.com`, passwordHash: "x", name: "Vendor" },
@@ -460,7 +466,7 @@ describe("bulk upload", () => {
   });
 
   it("refuses a batch from a read-only viewer", async () => {
-    const viewer: SessionContext = { ...staffCtx(), role: Role.VIEWER };
+    const viewer: SessionContext = { ...staffCtx(), isPlatformAdmin: false, role: Role.VIEWER };
     await expect(
       createEvidenceBatch(viewer, [
         { type: "PHOTO", storageKey: `${siteA.id}/${crypto.randomUUID()}-v.jpg`, propertyId: siteA.id },
@@ -860,9 +866,10 @@ describe("telling people", () => {
     await deliverPhotos(site.propertyId);
     await submitCaptureSite(vendorCtx(), job.id, site.id);
 
-    const notes = await prisma.notification.findMany({ where: { organizationId: org.id } });
+    // Every platform admin is told, so look at this one's own copy: other test
+    // files may have created platform admins in the same database.
+    const notes = await prisma.notification.findMany({ where: { organizationId: org.id, userId: staff.id } });
     expect(notes).toHaveLength(1);
-    expect(notes[0].userId).toBe(staff.id);
     expect(notes[0].type).toBe("CAPTURE_SUBMITTED");
     // The site has to be named. "A capture was submitted" across a 40-site
     // sweep tells a reviewer nothing about where to go.
@@ -1111,13 +1118,14 @@ describe("shot position pins", () => {
 describe("vendor work is held until it is accepted", () => {
   /** Read-only, org-wide: the client who should only ever see finished work. */
   function viewerCtx(): SessionContext {
-    return { ...staffCtx(), role: Role.VIEWER };
+    return { ...staffCtx(), isPlatformAdmin: false, role: Role.VIEWER };
   }
 
   /** A manager on the site: can open the job, but is not an admin. */
   function managerCtx(): SessionContext {
     return {
       ...staffCtx(),
+      isPlatformAdmin: false,
       role: Role.FACILITIES_MANAGER,
       grants: [{ scopeType: "PROPERTY", propertyId: siteA.id, portfolioId: null, regionId: null }],
     };
@@ -1212,7 +1220,7 @@ describe("vendor work is held until it is accepted", () => {
   });
 });
 
-describe("only an admin reviews", () => {
+describe("only the platform team reviews", () => {
   it("refuses acceptance from a manager who can see the job", async () => {
     const job = await issuedJob(["PHOTOS"]);
     const site = job.sites.find((s) => s.propertyId === siteA.id)!;
@@ -1229,6 +1237,7 @@ describe("only an admin reviews", () => {
 
     const manager: SessionContext = {
       ...staffCtx(),
+      isPlatformAdmin: false,
       role: Role.REGIONAL_MANAGER,
       grants: [{ scopeType: "PROPERTY", propertyId: siteA.id, portfolioId: null, regionId: null }],
     };
@@ -1236,8 +1245,14 @@ describe("only an admin reviews", () => {
       status: 403,
     });
 
-    const admin: SessionContext = { ...staffCtx(), role: Role.PORTFOLIO_ADMIN };
-    const reviewed = await reviewCaptureSite(admin, job.id, site.id, { accept: true });
+    // Not even the customer's own admins: approval belongs to the platform team.
+    for (const role of [Role.OWNER, Role.PORTFOLIO_ADMIN]) {
+      await expect(reviewCaptureSite({ ...staffCtx(), isPlatformAdmin: false, role }, job.id, site.id, { accept: true })).rejects.toMatchObject({
+        status: 403,
+      });
+    }
+
+    const reviewed = await reviewCaptureSite(staffCtx(), job.id, site.id, { accept: true });
     expect(reviewed.status).toBe("ACCEPTED");
   });
 });

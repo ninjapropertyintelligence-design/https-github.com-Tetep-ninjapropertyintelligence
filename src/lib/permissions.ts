@@ -26,10 +26,12 @@ export const PERMISSIONS = [
   "canPerformCapture",
   "canManageDroneJobs",
   "canManageVendors",
-  // Accepting or sending back a subcontractor's capture. Narrower than
-  // canPerformCapture on purpose: acceptance is what publishes vendor work to
-  // everyone else on the property, so it belongs to the organization's admins,
-  // not to everyone who can see the job.
+  // Accepting or sending back a subcontractor's capture. Acceptance is what
+  // publishes vendor work to everyone else on the property, so it belongs to
+  // the platform team that runs the vendors, not to any customer role — see
+  // `PLATFORM_ONLY_PERMISSIONS`. Always check it through `canReviewCaptures()`
+  // in tenant-scope, which also covers a platform admin working inside a
+  // customer's organization.
   "canReviewCaptures",
   // Checking a finished repair's proof and accepting it, or sending it back.
   // Wider than capture review on purpose: the managers who look after a
@@ -56,7 +58,7 @@ const ALL: Permission[] = [...PERMISSIONS];
  * Capabilities that belong to the platform operator, never to a customer —
  * no org role may hold one, however senior.
  */
-export const PLATFORM_ONLY_PERMISSIONS: Permission[] = ["canAccessPlatformAdmin", "canImpersonate"];
+export const PLATFORM_ONLY_PERMISSIONS: Permission[] = ["canAccessPlatformAdmin", "canImpersonate", "canReviewCaptures"];
 
 // Roles that are implicitly organization-wide: every property in the org is
 // in scope without needing explicit AccessGrant rows.
@@ -74,7 +76,7 @@ export const SCOPED_ROLES: Role[] = [
 ];
 
 const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
-  [Role.PLATFORM_ADMIN]: ["canAccessPlatformAdmin", "canViewAuditLogs", "canManageFeatureFlags", "canImpersonate"],
+  [Role.PLATFORM_ADMIN]: ["canAccessPlatformAdmin", "canViewAuditLogs", "canManageFeatureFlags", "canImpersonate", "canReviewCaptures"],
 
   // Everything except the two platform-side capabilities. Spelled out as a
   // list rather than "ALL minus one" so adding a platform permission to
@@ -99,7 +101,6 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "canPerformCapture",
     "canManageDroneJobs",
     "canManageVendors",
-    "canReviewCaptures",
     "canVerifyRepairs",
     "canManageInsurance",
   ],
