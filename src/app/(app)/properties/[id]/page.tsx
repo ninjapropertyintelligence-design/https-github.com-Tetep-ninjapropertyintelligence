@@ -43,6 +43,7 @@ import { MediaGallery } from "@/components/media/MediaGallery";
 import { InsurancePolicies } from "@/components/property/InsurancePolicies";
 import { listPolicies } from "@/lib/insurance-service";
 import { AssetSuggestions } from "@/components/asset/AssetSuggestions";
+import { MatterportImportButton } from "@/components/asset/MatterportImportButton";
 import { listAssetSuggestions } from "@/lib/ai/asset-suggestions";
 
 async function loadProperty(propertyId: string, ctx: Awaited<ReturnType<typeof getSessionContext>>) {
@@ -224,10 +225,17 @@ async function AssetsTab({ propertyId, ctx }: { propertyId: string; ctx: Session
         }),
       ])
     : [[], []];
+  const matterportLinked =
+    canSuggest && (await prisma.matterportPropertyLink.count({ where: { propertyId } })) > 0;
   const suggester = canSuggest ? (
     <Card className="mb-4">
       <CardHeader title="Find assets with AI" subtitle="Suggests the equipment visible in your photos, for you to confirm" />
       <CardBody>
+        {matterportLinked ? (
+          <div className="mb-4">
+            <MatterportImportButton propertyId={propertyId} />
+          </div>
+        ) : null}
         <AssetSuggestions
           propertyId={propertyId}
           photos={photos}
