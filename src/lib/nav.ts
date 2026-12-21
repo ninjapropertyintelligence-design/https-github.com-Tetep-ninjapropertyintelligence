@@ -17,6 +17,9 @@ export function getNavItems(ctx: SessionContext): NavItem[] {
   if (ctx.isPlatformAdmin && !ctx.organizationId) {
     return [
       { label: "Platform Administration", href: "/admin", section: "Administration", icon: "platform" },
+      { label: "Customers", href: "/admin/customers", section: "Administration", icon: "building" },
+      { label: "Vendors", href: "/admin/vendors", section: "Administration", icon: "capture" },
+      { label: "Approvals", href: "/admin/approvals", section: "Administration", icon: "assessment" },
       { label: "Security", href: "/settings/security", section: "Administration", icon: "shield" },
       { label: "Notifications", href: "/settings/notifications", section: "Administration", icon: "bell" },
     ];

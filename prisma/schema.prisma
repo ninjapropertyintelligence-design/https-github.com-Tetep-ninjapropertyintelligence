@@ -1013,15 +1013,40 @@ model Vendor {
   trade          String?
   contactEmail   String?
   contactPhone   String?
+  /// The platform-level company this is a customer's copy of, when the
+  /// platform team registered it once and assigned it to several customers.
+  /// Null for a vendor a customer added for itself.
+  companyId      String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
+  company     VendorCompany? @relation(fields: [companyId], references: [id], onDelete: SetNull)
   issues      Issue[]
   memberships Membership[]
   captureJobs CaptureJob[]
   invitations Invitation[]
 
+  @@unique([organizationId, companyId])
   @@index([organizationId])
+  @@index([companyId])
+}
+
+/// A capture or trade company the PLATFORM works with, registered once and
+/// assigned to as many customers as needed. Assigning it to a customer creates
+/// that customer's own `Vendor` row, which is what jobs, invitations and
+/// memberships point at, so every customer-side rule keeps working per
+/// organization and one customer never sees another's vendor data.
+model VendorCompany {
+  id           String   @id @default(cuid())
+  name         String
+  trade        String?
+  contactEmail String?
+  contactPhone String?
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  vendors Vendor[]
 }
 
 // ---------------------------------------------------------------------------

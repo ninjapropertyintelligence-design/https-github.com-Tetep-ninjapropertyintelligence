@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getSessionContext, propertyScopeWhere } from "@/lib/session-context";
+import { can, getSessionContext, propertyScopeWhere } from "@/lib/session-context";
 import { prisma } from "@/lib/prisma";
 import { getLatestHealthSnapshots } from "@/lib/scoring";
 import { healthBandFor, displayBandFor } from "@/lib/scoring-categories";
@@ -8,6 +8,7 @@ import { Card, CardBody } from "@/components/ui/Card";
 import { HealthBandBadge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatCents } from "@/lib/format";
+import { NewPropertyForm } from "@/components/property/NewPropertyForm";
 import { recordProductEvent } from "@/lib/analytics";
 
 const BANDS = ["Excellent", "Good", "Needs Attention", "Poor", "Critical"];
@@ -45,6 +46,15 @@ export default async function PropertiesPage({
     include: { region: { select: { name: true } } },
   });
 
+  const canAdd = can(ctx, "canManageProperties") && !!ctx.organizationId;
+  const portfolios = canAdd
+    ? await prisma.portfolio.findMany({
+        where: { organizationId: ctx.organizationId },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, regions: { select: { id: true, name: true }, orderBy: { name: "asc" } } },
+      })
+    : [];
+
   const snapshots = await getLatestHealthSnapshots(properties.map((p) => p.id));
   const snapByProperty = new Map(snapshots.map((s) => [s.propertyId, s]));
 
@@ -59,11 +69,12 @@ export default async function PropertiesPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-foreground">Properties</h1>
           <p className="text-sm text-muted">{rows.length} of {properties.length} properties</p>
         </div>
+        {canAdd && portfolios.length > 0 ? <NewPropertyForm portfolios={portfolios} /> : null}
       </div>
 
       <form className="flex flex-wrap gap-2" action="/properties">

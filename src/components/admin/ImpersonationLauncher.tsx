@@ -17,9 +17,15 @@ interface Target {
  * and not free of consequence — it is stored, written to the customer's own
  * audit log, and shown in the banner for the whole session.
  */
-export function ImpersonationLauncher({ organizations }: { organizations: Target[] }) {
+export function ImpersonationLauncher({
+  organizations,
+}: {
+  organizations: Target[];
+}) {
   const router = useRouter();
-  const [organizationId, setOrganizationId] = useState(organizations[0]?.id ?? "");
+  const [organizationId, setOrganizationId] = useState(
+    organizations[0]?.id ?? "",
+  );
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +45,9 @@ export function ImpersonationLauncher({ organizations }: { organizations: Target
       router.push("/dashboard");
       router.refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Something went wrong");
+      setError(
+        err instanceof ApiClientError ? err.message : "Something went wrong",
+      );
       setBusy(false);
     }
   }
@@ -51,7 +59,9 @@ export function ImpersonationLauncher({ organizations }: { organizations: Target
         subtitle="View a customer's account read-only. Logged to their audit trail, shown to them, and time-limited."
       />
       <CardBody className="space-y-3 text-sm">
-        <label className="block text-xs font-medium text-muted">Organization</label>
+        <label className="block text-xs font-medium text-muted">
+          Organization
+        </label>
         <select
           value={organizationId}
           onChange={(e) => setOrganizationId(e.target.value)}
@@ -60,12 +70,16 @@ export function ImpersonationLauncher({ organizations }: { organizations: Target
           {organizations.map((o) => (
             <option key={o.id} value={o.id} disabled={!o.allowSupportAccess}>
               {o.name}
-              {o.allowSupportAccess ? "" : " — support access disabled by customer"}
+              {o.allowSupportAccess
+                ? ""
+                : " — support access disabled by customer"}
             </option>
           ))}
         </select>
 
-        <label className="block text-xs font-medium text-muted">Reason (shown to the customer)</label>
+        <label className="block text-xs font-medium text-muted">
+          Reason (shown to the customer)
+        </label>
         <input
           value={reason}
           onChange={(e) => setReason(e.target.value)}
@@ -75,12 +89,16 @@ export function ImpersonationLauncher({ organizations }: { organizations: Target
 
         {target && !target.allowSupportAccess ? (
           <p className="text-xs text-[var(--band-needs-attention)]">
-            This customer has turned support access off. They must re-enable it before you can view their account.
+            This customer has turned support access off. They must re-enable it
+            before you can view their account.
           </p>
         ) : null}
         {error ? <p className="text-[var(--band-critical)]">{error}</p> : null}
 
-        <Button onClick={start} disabled={busy || tooShort || !target?.allowSupportAccess}>
+        <Button
+          onClick={start}
+          disabled={busy || tooShort || !target?.allowSupportAccess}
+        >
           {busy ? "Starting..." : "Start support session"}
         </Button>
         <p className="text-xs text-muted">
