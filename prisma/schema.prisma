@@ -616,6 +616,7 @@ model Organization {
   collections          Collection[]
   spatialEmbeds        SpatialEmbed[]
   insurancePolicies    InsurancePolicy[]
+  assetSuggestions     AssetSuggestion[]
   tagTypes             TagType[]
   tagValues            TagValue[]
 
@@ -712,6 +713,7 @@ model Property {
   overlays        PropertyOverlay[]
   spatialEmbeds   SpatialEmbed[]
   insurancePolicies InsurancePolicy[]
+  assetSuggestions  AssetSuggestion[]
   tagValues       TagValue[]
 
   /**
@@ -850,6 +852,7 @@ model Asset {
   documentChunks       DocumentChunk[]
   aiFindings           AIFinding[]
   analysisJobs         PhotoAnalysisJob[]
+  suggestedFrom        AssetSuggestion?
 
   @@unique([organizationId, customerAssetId])
   @@index([organizationId])
@@ -1152,6 +1155,56 @@ model SpatialEmbed {
   createdBy    User?        @relation("SpatialEmbedCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([propertyId])
+}
+
+// ---------------------------------------------------------------------------
+// Asset suggestions
+// ---------------------------------------------------------------------------
+
+/// An asset the AI spotted in a photo — suggested, never yet an Asset.
+///
+/// Nothing here touches the property's assets, condition or health score. A
+/// person confirms (which creates the Asset, marked AI_HUMAN_VERIFIED, and
+/// records which photo it came from) or rejects. Same rule as AIFinding: a
+/// model's guess is not a record. Status reuses AIFindingStatus: SUGGESTED,
+/// HUMAN_VERIFIED (confirmed) or REJECTED.
+model AssetSuggestion {
+  id             String          @id @default(cuid())
+  organizationId String
+  propertyId     String
+  /// The photo it was spotted in.
+  evidenceId     String
+  name           String
+  /// Free text, like Asset.assetType: "Walk-in refrigerator".
+  assetType      String
+  /// One of the scoring categories, or "Other" for equipment none of them
+  /// covers (most kitchen equipment). Decides the building system the asset
+  /// is filed under on confirmation.
+  category       String
+  /// Where in the photo or room, e.g. "left of the cooking line".
+  location       String?
+  notes          String?
+  /// 0-1, the model's own confidence. Shown to the reviewer, never used to
+  /// auto-confirm anything.
+  confidence     Float
+  status         AIFindingStatus @default(SUGGESTED)
+  provider       String?
+  requestedById  String?
+
+  reviewedById String?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  /// The Asset created when this was confirmed. Null for suggested and rejected ones.
+  createdAssetId String? @unique
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  property     Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  evidence     Evidence     @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  createdAsset Asset?       @relation(fields: [createdAssetId], references: [id], onDelete: SetNull)
+
+  @@index([propertyId, status])
+  @@index([evidenceId])
 }
 
 // ---------------------------------------------------------------------------
@@ -1629,6 +1682,7 @@ model Evidence {
 
   conditionHistoryRefs AssetConditionHistory[]
   aiFindings           AIFinding[]
+  assetSuggestions     AssetSuggestion[]
   analysisJob          PhotoAnalysisJob?
   exteriorMarkers      ExteriorMarker[]
   collectionItems      CollectionItem[]
