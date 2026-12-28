@@ -6,6 +6,9 @@ import { getOperationsDashboard } from "@/lib/ops-dashboard";
 import { PortfolioOverview } from "@/components/dashboard/PortfolioOverview";
 import { OperationsDashboard } from "@/components/dashboard/OperationsDashboard";
 import { VendorDashboard } from "@/components/dashboard/VendorDashboard";
+import { PlatformDesk } from "@/components/dashboard/PlatformDesk";
+import { listSitesAwaitingReview } from "@/lib/platform-capture-service";
+import { isPlatformOperator } from "@/lib/session-context";
 import { prisma } from "@/lib/prisma";
 import { recordProductEvent } from "@/lib/analytics";
 
@@ -71,7 +74,19 @@ export default async function DashboardPage() {
     case "VENDOR": {
       const data = await getVendorWork(ctx);
       const vendor = ctx.vendorId ? await prisma.vendor.findUnique({ where: { id: ctx.vendorId } }) : null;
-      return <VendorDashboard data={data} vendorName={vendor?.name ?? "Vendor Portal"} />;
+      const dashboard = <VendorDashboard data={data} vendorName={vendor?.name ?? "Vendor Portal"} />;
+      // The platform team is also the vendor on its own jobs: one dashboard,
+      // with the approval queue and the platform's tools above the vendor work.
+      if (isPlatformOperator(ctx)) {
+        const waiting = await listSitesAwaitingReview(ctx);
+        return (
+          <div className="space-y-6">
+            <PlatformDesk waiting={waiting} />
+            {dashboard}
+          </div>
+        );
+      }
+      return dashboard;
     }
 
     // Everyone who runs the work. One screen, scoped per role — an Owner and
