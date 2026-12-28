@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { NavItem, activeNavHref, groupNavItems } from "@/lib/nav-shared";
 import { NavIcon } from "@/components/layout/NavIcon";
+import { OrgSwitcher, type SwitchableOrganization } from "@/components/layout/OrgSwitcher";
 
 const STORAGE_KEY = "nav:collapsed";
 
@@ -66,7 +67,20 @@ function initialsOf(name: string): string {
   return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 }
 
-export function Sidebar({ items, orgName, roleLabel }: { items: NavItem[]; orgName: string; roleLabel: string }) {
+export function Sidebar({
+  items,
+  orgName,
+  roleLabel,
+  organizations = [],
+  activeOrganizationId = "",
+}: {
+  items: NavItem[];
+  orgName: string;
+  roleLabel: string;
+  /** Every organization the user belongs to; the switcher shows only when there is more than one. */
+  organizations?: SwitchableOrganization[];
+  activeOrganizationId?: string;
+}) {
   const pathname = usePathname();
   const collapsed = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const groups = groupNavItems(items);
@@ -92,6 +106,8 @@ export function Sidebar({ items, orgName, roleLabel }: { items: NavItem[]; orgNa
           </span>
         )}
       </div>
+
+      {!collapsed && organizations.length > 1 ? <OrgSwitcher organizations={organizations} activeId={activeOrganizationId} /> : null}
 
       {/* Sits on the sidebar's edge, the way the reference does, so the control
           is where the boundary is rather than buried inside the panel. */}

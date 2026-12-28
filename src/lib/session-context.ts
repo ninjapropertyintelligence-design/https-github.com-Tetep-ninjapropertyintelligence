@@ -5,6 +5,7 @@ import { Role } from "@/generated/prisma/client";
 import { Permission, hasPermission, permissionsForRole } from "@/lib/permissions";
 import { SessionContext, sessionPredatesPasswordChange } from "@/lib/tenant-scope";
 import { IMPERSONATION_COOKIE, resolveImpersonation } from "@/lib/impersonation";
+import { chooseActiveMembership } from "@/lib/active-membership";
 
 // Re-export the pure scope logic + type so existing call sites can keep
 // importing everything from "@/lib/session-context" — the split from
@@ -145,9 +146,7 @@ export async function getSessionContext(): Promise<SessionContext | null> {
   }
 
   const preferredOrgId = cookieStore.get(ACTIVE_ORG_COOKIE)?.value;
-  const membership =
-    user.memberships.find((m) => m.organizationId === preferredOrgId) ??
-    user.memberships[0];
+  const membership = chooseActiveMembership(user.memberships, preferredOrgId) ?? user.memberships[0];
 
   return {
     userId: user.id,
