@@ -11,6 +11,8 @@ import { getSitePhotoFindings } from "@/lib/ai/photo-analysis";
 import { parseStoredBox } from "@/lib/ai/bounding-box";
 import { prisma } from "@/lib/prisma";
 import { ShotPinEditor } from "@/components/capture/ShotPinEditor";
+import { VendorSiteAssets } from "@/components/capture/VendorSiteAssets";
+import { groupSiteAssets } from "@/lib/vendor-site-assets";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { Role } from "@/generated/prisma/client";
 import { IssueJobButton } from "@/components/admin/VendorManager";
@@ -130,6 +132,36 @@ export default async function CaptureJobDetailPage({ params }: { params: Promise
         orderBy: { name: "asc" },
       }),
     );
+  }
+
+  // The equipment list the vendor works from, per site, with which pieces they
+  // have already photographed on this job. Read-only; no cost or condition data.
+  const siteAssets = new Map<string, ReturnType<typeof groupSiteAssets>>();
+  if (isVendor) {
+    for (const site of job.sites) {
+      const [assets, photographed] = await Promise.all([
+        prisma.asset.findMany({
+          where: { propertyId: site.propertyId, organizationId: ctx.organizationId, status: "ACTIVE" },
+          select: {
+            id: true,
+            name: true,
+            assetType: true,
+            customerAssetId: true,
+            manufacturer: true,
+            model: true,
+            serialNumber: true,
+            area: { select: { name: true } },
+          },
+          take: 2000,
+        }),
+        prisma.evidence.findMany({
+          where: { captureJobSiteId: site.id, assetId: { not: null } },
+          select: { assetId: true },
+          distinct: ["assetId"],
+        }),
+      ]);
+      siteAssets.set(site.id, groupSiteAssets(assets, new Set(photographed.map((e) => e.assetId as string))));
+    }
   }
 
   // Which of the vendor's own accounts are connected, for the pickers on each site.
@@ -418,6 +450,8 @@ export default async function CaptureJobDetailPage({ params }: { params: Promise
                       Sent back: {site.rejectionReason}
                     </p>
                   ) : null}
+
+                  {isVendor ? <VendorSiteAssets {...(siteAssets.get(site.id) ?? { groups: [], total: 0, photographed: 0 })} /> : null}
 
                   {isVendor ? (
                     <CaptureUploadPanel
