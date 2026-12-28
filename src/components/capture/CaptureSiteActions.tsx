@@ -87,7 +87,7 @@ export function CaptureSiteActions({
           </button>
         ) : null}
 
-        {isVendor && status === "SUBMITTED" ? (
+        {isVendor && !canReview && status === "SUBMITTED" ? (
           <span className="text-sm text-muted">Delivered — waiting on review.</span>
         ) : null}
 
@@ -95,7 +95,7 @@ export function CaptureSiteActions({
           <span className="text-sm text-muted">Delivered — waiting on the platform team to approve.</span>
         ) : null}
 
-        {!isVendor && canReview && status === "SUBMITTED" ? (
+        {canReview && status === "SUBMITTED" ? (
           <>
             <button
               type="button"

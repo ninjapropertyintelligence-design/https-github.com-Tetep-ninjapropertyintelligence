@@ -8,7 +8,7 @@ import {
   submitCaptureSite,
   submitConditionScores,
 } from "@/lib/capture-job-service";
-import { contextForCaptureJob } from "@/lib/tenant-scope";
+import { contextForCaptureJob, ownVendorContextForJob } from "@/lib/tenant-scope";
 import { z } from "zod";
 
 type RouteParams = { params: Promise<{ id: string; siteId: string }> };
@@ -69,8 +69,12 @@ const bodySchema = z.discriminatedUnion("action", [
 export const POST = withApiHandler<NextResponse, RouteParams>(async (session, req, { params }) => {
   const { id, siteId } = await params;
   // The platform team works across customers; this binds it to the job's own.
-  const ctx = await contextForCaptureJob(session, id);
   const body = bodySchema.parse(await req.json());
+  // The platform team can also be the vendor on a job. The vendor's own work
+  // (upload, score, submit) runs as that vendor; approving, and anything else
+  // only the platform may do, still runs as the platform operator.
+  const vendorWork = body.action === "conditions" || body.action === "drone-target" || body.action === "submit" || body.action === "add-asset";
+  const ctx = (vendorWork ? await ownVendorContextForJob(session, id) : null) ?? (await contextForCaptureJob(session, id));
 
   switch (body.action) {
     case "conditions":
