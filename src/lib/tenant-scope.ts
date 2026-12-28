@@ -312,6 +312,42 @@ export async function contextForCaptureJob(ctx: SessionContext, jobId: string): 
 }
 
 /**
+ * True when the platform operator is also, through its own membership, the
+ * vendor this job was ordered from — the platform team doing its own capture.
+ * Pure so the rule is testable: the vendor must be named on the job and be the
+ * one the operator belongs to, in the job's own organization.
+ */
+export function isOwnVendorJob(
+  ctx: Pick<SessionContext, "isPlatformAdmin" | "impersonation" | "role" | "organizationId" | "vendorId">,
+  job: { organizationId: string; vendorId: string | null },
+): boolean {
+  return (
+    ctx.isPlatformAdmin &&
+    ctx.impersonation === null &&
+    ctx.role === Role.VENDOR &&
+    ctx.vendorId !== null &&
+    job.vendorId === ctx.vendorId &&
+    job.organizationId === ctx.organizationId
+  );
+}
+
+/**
+ * The operator's own vendor context for a job it is also the vendor on, or
+ * null for everyone else. Used for the vendor's half of the work (uploading,
+ * scoring, submitting). Approving still goes through `contextForCaptureJob`,
+ * so what the operator may do is decided per action, and the audit log keeps
+ * who uploaded and who approved.
+ */
+export async function ownVendorContextForJob(ctx: SessionContext, jobId: string): Promise<SessionContext | null> {
+  if (!ctx.isPlatformAdmin || ctx.role !== Role.VENDOR) return null;
+  const job = await prisma.captureJob.findUnique({
+    where: { id: jobId },
+    select: { organizationId: true, vendorId: true },
+  });
+  return job && isOwnVendorJob(ctx, job) ? ctx : null;
+}
+
+/**
  * Resolves the context to read one evidence file with.
  *
  * The platform team reviews vendor deliveries, so for it this binds to the

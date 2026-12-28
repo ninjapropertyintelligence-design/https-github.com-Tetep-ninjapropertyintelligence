@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { can, contextForCaptureJob, getSessionContext, isPlatformOperator } from "@/lib/session-context";
+import { ownVendorContextForJob } from "@/lib/tenant-scope";
 import { getCaptureJob, outstandingDeliverables } from "@/lib/capture-job-service";
 import { ApiError } from "@/lib/api-error";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
@@ -51,10 +52,13 @@ export default async function CaptureJobDetailPage({ params }: { params: Promise
 
   // The platform team opens any customer's job: bound to that customer here.
   const isPlatform = isPlatformOperator(session);
-  const ctx = await contextForCaptureJob(session, id).catch((err) => {
+  // Where the platform team is also the vendor on this job, it works as that
+  // vendor here (upload, score, submit) and still reviews as the platform.
+  const ownVendor = await ownVendorContextForJob(session, id);
+  const ctx = (ownVendor ?? (await contextForCaptureJob(session, id).catch((err) => {
     if (err instanceof ApiError && err.status === 404) notFound();
     throw err;
-  });
+  })));
   if (!ctx.organizationId || (!isPlatform && !can(ctx, "canPerformCapture"))) redirect("/dashboard");
 
   const job = await getCaptureJob(ctx, id).catch((err) => {
@@ -292,8 +296,8 @@ export default async function CaptureJobDetailPage({ params }: { params: Promise
     panoramasBySite.set(row.captureJobSiteId!, list);
   }
 
-  const canPlacePins = can(ctx, "canManageCaptureJobs") && job.status !== "ACCEPTED" && job.status !== "CANCELLED";
-  const canReview = can(ctx, "canReviewCaptures");
+  const canPlacePins = (isPlatform || can(ctx, "canManageCaptureJobs")) && job.status !== "ACCEPTED" && job.status !== "CANCELLED";
+  const canReview = isPlatform || can(ctx, "canReviewCaptures");
 
   return (
     <div className="space-y-5">
@@ -524,7 +528,7 @@ export default async function CaptureJobDetailPage({ params }: { params: Promise
                     // The AI findings feed the customer's own issue and condition workflow, so the
                     // platform team looks at the photos here without acting on the findings.
                     disabled={
-                      isPlatform || site.status === "ACCEPTED" || !["ISSUED", "SUBMITTED", "REJECTED"].includes(job.status)
+                      (isPlatform && !ownVendor) || site.status === "ACCEPTED" || !["ISSUED", "SUBMITTED", "REJECTED"].includes(job.status)
                     }
                     canOpenIssues={!isVendor && !isPlatform}
                   />
