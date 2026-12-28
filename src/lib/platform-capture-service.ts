@@ -5,6 +5,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { createCaptureJob, issueCaptureJob, type CreateCaptureJobInput } from "@/lib/capture-job-service";
 import { createVendorInvitationAsPlatform } from "@/lib/invitation-service";
 import { createProperty, type CreatePropertyInput } from "@/lib/property-service";
+import { emptyDeliverables, summarizeDelivery, type DeliveryCounts } from "@/lib/delivery-summary";
 import { isPlatformOperator, platformActingContext, type SessionContext } from "@/lib/tenant-scope";
 
 /**
@@ -205,4 +206,59 @@ export async function listAllCaptureJobs(ctx: SessionContext) {
     ...job,
     awaitingReview: job.sites.filter((s) => s.status === CaptureJobSiteStatus.SUBMITTED).length,
   }));
+}
+
+/**
+ * Every submitted site across all customers, oldest first, with what was
+ * uploaded for it. The platform team's approval queue: one row per site, so a
+ * reviewer sees which delivery is waiting longest and what is in it without
+ * opening each job.
+ */
+export async function listSitesAwaitingReview(ctx: SessionContext) {
+  requireOperator(ctx);
+  const sites = await prisma.captureJobSite.findMany({
+    where: { status: CaptureJobSiteStatus.SUBMITTED },
+    orderBy: [{ submittedAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }],
+    take: 500,
+    select: {
+      id: true,
+      deliverables: true,
+      submittedAt: true,
+      property: { select: { name: true, city: true, state: true } },
+      job: {
+        select: {
+          id: true,
+          title: true,
+          dueDate: true,
+          organization: { select: { id: true, name: true } },
+          vendor: { select: { id: true, name: true } },
+        },
+      },
+    },
+  });
+  const ids = sites.map((s) => s.id);
+  if (ids.length === 0) return [];
+
+  const [evidence, drone, matterport] = await Promise.all([
+    prisma.evidence.groupBy({ by: ["captureJobSiteId", "type"], where: { captureJobSiteId: { in: ids } }, _count: { _all: true } }),
+    prisma.droneCapture.groupBy({ by: ["captureJobSiteId"], where: { captureJobSiteId: { in: ids } }, _count: { _all: true } }),
+    prisma.matterportPropertyLink.groupBy({ by: ["captureJobSiteId"], where: { captureJobSiteId: { in: ids } }, _count: { _all: true } }),
+  ]);
+
+  const countsFor = (siteId: string): DeliveryCounts => {
+    const of = (type: string) => evidence.find((e) => e.captureJobSiteId === siteId && e.type === type)?._count._all ?? 0;
+    return {
+      photos: of("PHOTO"),
+      panoramas: of("IMAGE_360"),
+      droneImages: of("DRONE_IMAGE"),
+      videos: of("VIDEO"),
+      droneCaptures: drone.find((d) => d.captureJobSiteId === siteId)?._count._all ?? 0,
+      matterport: matterport.find((m) => m.captureJobSiteId === siteId)?._count._all ?? 0,
+    };
+  };
+
+  return sites.map((site) => {
+    const counts = countsFor(site.id);
+    return { ...site, counts, summary: summarizeDelivery(counts), empty: emptyDeliverables(site.deliverables, counts) };
+  });
 }
